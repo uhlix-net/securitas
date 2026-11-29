@@ -20,7 +20,7 @@
       {% if st.last_scan %}<tr><th>Last scan</th><td class="small">{{ fmt(st.last_scan[0]) }}, <a href="/scans/{{ st.last_scan[1] }}">scan #{{ st.last_scan[1] }}</a> <span class="badge b-{{ st.last_scan[2] }}">{{ STATUS_LABEL[st.last_scan[2]] }}</span></td></tr>{% endif %}
       {% if s.id == "dnf" %}<tr><th>Repositories</th><td class="small">{% if repos %}Upstream override: {% for r in repos %}<span class="mono">{{ r }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}Each host's own repositories.{% endif %}</td></tr>{% endif %}
       {% if s.id == "trivy" %}<tr><th>Namespaces</th><td class="small">{% if namespaces %}{{ namespaces|join(", ") }}{% else %}All namespaces.{% endif %}</td></tr>{% endif %}
-      {% if editable %}<tr><th>Use this source</th><td><label class="inline"><input type="checkbox" name="{{ s.setting }}"{% if d.value %} checked{% endif %}> On</label>
+      {% if editable and s.toggle is not defined %}<tr><th>Use this source</th><td><label class="inline"><input type="checkbox" name="{{ s.setting }}"{% if d.value %} checked{% endif %}> On</label>
         {% if d.source == "ui" %}<label class="inline"><input type="checkbox" name="revert_{{ s.setting }}"> Use the deployment's setting ({{ "on" if d.deployment else "off" }})</label>{% endif %}</td></tr>{% endif %}
     </tbody></table></div>
   {% endfor %}

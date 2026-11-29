@@ -6,6 +6,9 @@ from dataclasses import dataclass, field
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 EPSS_URL = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
 MSRC_URL = "https://api.msrc.microsoft.com/cvrf/v3.0"
+ALPINE_SECDB_URL = "https://secdb.alpinelinux.org"
+ALPINE_RELEASES_URL = "https://alpinelinux.org/releases.json"
+NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 PLATFORMS = ("kubernetes", "linux", "windows")
 
 
@@ -92,6 +95,13 @@ class Config:
     kev_url: str = KEV_URL
     epss_url: str = EPSS_URL
     msrc_url: str = MSRC_URL
+    alpine_secdb_url: str = ALPINE_SECDB_URL
+    alpine_releases_url: str = ALPINE_RELEASES_URL
+    alpine_max_age: int = 12 * 3600  # Alpine's security database and release list
+    nvd_url: str = NVD_URL
+    nvd_api_key: str = ""            # optional; raises NVD's rate limit from 5 to 50 requests per 30 s
+    nvd_max_age: int = 30 * 86400    # re-read a cached NVD severity after this long
+    nvd_budget: int = 600            # seconds of NVD lookups per scan at most
     kev_max_age: int = 3300          # re-download KEV at most hourly
     epss_max_age: int = 12 * 3600    # EPSS is published daily
     data_dir: str = "/data"
@@ -160,6 +170,11 @@ class Config:
             kev_url=e("SECURITAS_KEV_URL", KEV_URL),
             epss_url=e("SECURITAS_EPSS_URL", EPSS_URL),
             msrc_url=e("SECURITAS_MSRC_URL", MSRC_URL),
+            alpine_secdb_url=e("SECURITAS_ALPINE_SECDB_URL", ALPINE_SECDB_URL),
+            alpine_releases_url=e("SECURITAS_ALPINE_RELEASES_URL", ALPINE_RELEASES_URL),
+            nvd_url=e("SECURITAS_NVD_URL", NVD_URL),
+            nvd_api_key=_secret("SECURITAS_NVD_API_KEY"),
+            nvd_budget=max(0, _int("SECURITAS_NVD_BUDGET", 600)),
             data_dir=e("SECURITAS_DATA_DIR", "/data"),
             extra_dir=e("SECURITAS_EXTRA_DIR", ""),
             paper=e("SECURITAS_PAPER", "letter"),

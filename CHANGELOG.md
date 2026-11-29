@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+Alpine Linux hosts in the Linux platform.
+
+### New
+
+- **Alpine Linux** targets (for example Kubernetes nodes) are scanned with the Linux platform, over the same SSH
+  account and key. The scan prints the release and `apk list --installed`; Securitas compares every installed
+  package (by source package) with **Alpine's security database (secdb)** for the host's release and lists the CVEs
+  fixed in newer versions, with the fix (`apk upgrade: <package>>=<version>`).
+- **Severity from the NVD** for the Alpine findings (secdb has none): one lookup per CVE, cached for 30 days (unrated
+  CVEs re-checked daily). Lookups are rate-limited and stop after `config.nvdBudget` seconds per scan (default 600);
+  later scans rate the rest. An optional NVD API key (`config.nvdApiKeySecret`) raises the limit tenfold.
+- **End of support:** a host on an Alpine release past its end of support (from Alpine's release list) shows
+  "(out of support since <date>)" with its OS and a warning on the report.
+- **Vulnerabilities → Sources** lists Alpine secdb and the NVD (they follow the Linux switch), and *How Linux is
+  scanned* explains the Alpine part.
+
+### Changed
+
+- The Linux scan script is plain POSIX `sh` (run with `sh -c` instead of `bash -c`), so hosts without bash work.
+- Helm values: `config.alpineSecdbUrl`, `config.alpineReleasesUrl`, `config.nvdUrl`, `config.nvdBudget`,
+  `config.nvdApiKeySecret`.
+
+### Notes
+
+- Alpine's security database records few kernel CVEs; the kernel is effectively not covered.
+- Version comparison follows apk-tools and was checked against `apk version -t` on Alpine 3.21.
+
 ## 0.6.0 (2026-11-24)
 
 Compliance you can tailor and trust: exceptions for failed rules, a Linux agent that runs the same checks on every

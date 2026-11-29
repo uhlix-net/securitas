@@ -53,6 +53,14 @@ spec:
             - {name: SECURITAS_KEV_URL, value: {{ .Values.config.kevUrl | quote }}}
             - {name: SECURITAS_EPSS_URL, value: {{ .Values.config.epssUrl | quote }}}
             - {name: SECURITAS_MSRC_URL, value: {{ .Values.config.msrcUrl | quote }}}
+            - {name: SECURITAS_ALPINE_SECDB_URL, value: {{ .Values.config.alpineSecdbUrl | quote }}}
+            - {name: SECURITAS_ALPINE_RELEASES_URL, value: {{ .Values.config.alpineReleasesUrl | quote }}}
+            - {name: SECURITAS_NVD_URL, value: {{ .Values.config.nvdUrl | quote }}}
+            - {name: SECURITAS_NVD_BUDGET, value: {{ .Values.config.nvdBudget | quote }}}
+            {{- if .Values.config.nvdApiKeySecret.name }}
+            - name: SECURITAS_NVD_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.config.nvdApiKeySecret.name }}, key: {{ .Values.config.nvdApiKeySecret.key }}}}
+            {{- end }}
             - {name: SECURITAS_BASE_URL, value: {{ .Values.web.baseUrl | quote }}}
             - {name: SECURITAS_SECURE_COOKIES, value: {{ .Values.web.secureCookies | quote }}}
             - {name: SECURITAS_SESSION_HOURS, value: {{ .Values.web.sessionHours | quote }}}

@@ -6,6 +6,7 @@ depends on what you want from it:
 | | Vulnerability scans | Compliance checks (CIS) |
 |---|---|---|
 | **Linux** (RHEL family) | A scan account that can log in with an SSH key. No sudo. | The **Securitas agent** RPM: Goss and a wrapper owned by root, the scan account and **one** sudo rule for the wrapper. Securitas copies the audit content at each scan. |
+| **Linux** (Alpine) | A scan account that can log in with an SSH key. No sudo. | Not supported. |
 | **Windows Server** | A domain account in *Remote Management Users* with WMI access to `root\cimv2`; WinRM over HTTPS. No admin rights. | syver, the benchmark's audit content and a wrapper, writable by administrators only, plus a scheduled task that runs as SYSTEM and that the scan account may **only start**. |
 
 In both cases the scan account cannot change anything that runs with elevated rights: it can only start a fixed,
@@ -35,6 +36,28 @@ chown securitas:securitas ~securitas/.ssh/authorized_keys && chmod 600 ~securita
 In Securitas: paste the private key in **Settings → Scan credentials** (or use `scanning.linux.*` in the Helm
 values), add the host on **Targets**, and use **Test a connection**. The host's SSH key is recorded on the first
 scan; a changed key fails the scan until an admin resets it on the Targets page.
+
+**Alpine Linux** hosts need only the scan account too (nothing to install: the scan uses `sh` and `apk`, which are
+part of the base system). Two differences:
+
+```sh
+adduser -D -s /bin/sh securitas          # BusyBox adduser; -D: no password prompt
+# OpenSSH on Alpine (no PAM) refuses key logins for accounts whose password field starts with "!" (locked);
+# "*" means "no password" and still allows the key
+sed -i 's/^securitas:!:/securitas:*:/' /etc/shadow
+install -d -m 700 -o securitas -g securitas ~securitas/.ssh
+echo 'restrict,from="10.0.0.11,10.0.0.12" ssh-ed25519 AAAA... securitas' > ~securitas/.ssh/authorized_keys
+chown securitas:securitas ~securitas/.ssh/authorized_keys && chmod 600 ~securitas/.ssh/authorized_keys
+```
+
+If Securitas runs in a Kubernetes cluster whose **own nodes** are targets, add the cluster's pod network to
+`from=` (for example `10.42.0.0/16` on k3s): a pod connecting to the node it runs on is not translated to the
+node's address, so the connection arrives from the pod IP.
+
+Securitas compares the packages with Alpine's security database for the host's release and takes severities from
+the NVD (rate-limited; set `config.nvdApiKeySecret` in the Helm values to use an NVD API key). A release past its end
+of support is flagged on the report: Alpine no longer publishes fixes for it, so new vulnerabilities do not appear.
+Alpine's database records few kernel CVEs, so the kernel is effectively not covered.
 
 ### 2. Compliance checks: the Securitas agent
 

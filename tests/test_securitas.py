@@ -262,6 +262,113 @@ class Linux(unittest.TestCase):
             scan_linux.remote_script(["nourl"])
 
 
+ALPINE_OUT = """##OS Alpine Linux 3.21.0
+##KERNEL 6.12.7-2-virt
+##LASTUPD 2026-11-15
+##APK
+openssh-server-9.9_p1-r2 x86_64 {openssh} (SSH-OpenSSH) [installed]
+openssh-client-default-9.9_p1-r2 x86_64 {openssh} (SSH-OpenSSH) [installed]
+brotli-libs-1.1.0-r2 x86_64 {brotli} (MIT) [installed]
+musl-1.2.5-r9 x86_64 {musl} (MIT) [installed]
+linux-virt-6.12.7-r2 x86_64 {linux-lts} (GPL-2.0-only) [installed]
+##END
+"""
+SECDB = {"openssh": [("9.9_p2-r0", ["CVE-2099-2001"]), ("9.9_p2-r1", ["CVE-2099-0002"]), ("9.8_p1-r0", ["CVE-2099-2000"])],
+         "brotli": [("1.1.0-r2", ["CVE-2099-2002"])], "musl": [("1.2.5-r10", ["CVE-2099-2003"])]}
+
+
+class Alpine(unittest.TestCase):
+    def test_version_order(self):
+        from securitas import apkver
+        # each pair: a < b (checked against `apk version -t` on Alpine 3.21)
+        for a, b in [("1.2", "1.2.1"), ("1.2", "1.2a"), ("1.2_rc1", "1.2"), ("1.2_alpha", "1.2_beta"), ("1.2", "1.2_p1"),
+                     ("1.02", "1.1"), ("1.2-r0", "1.2-r1"), ("1.2", "1.2_git20200101"), ("1.2_pre2", "1.2_rc1"),
+                     ("2.0", "10.0"), ("1.2.3-r9", "1.2.3_p1-r2"), ("1.0_rc1", "1.0_rc1_p1"), ("1.01", "1.010"),
+                     ("3.3.2-r4", "3.3.7-r2"), ("9.9_p1-r2", "9.9_p2-r0"), ("6.12.7-r2", "6.12.70-r0"), ("1.36.1-r29", "1.36.1-r31"),
+                     ("0.0.9", "0.0.10"), ("1.05", "1.5"), ("1.2", "1.2.0")]:
+            self.assertEqual(apkver.compare(a, b), -1, (a, b))
+            self.assertEqual(apkver.compare(b, a), 1, (b, a))
+        self.assertEqual(apkver.compare("1.2.3-r1", "1.2.3-r1"), 0)
+        self.assertEqual(apkver.compare("1.2~a1b2c3-r0", "1.2-r0"), 0)
+        self.assertFalse(apkver.valid("not-a-version"))
+        self.assertEqual(sorted(["1.2_rc1", "1.2", "1.2_p1", "1.1"], key=apkver.key), ["1.1", "1.2_rc1", "1.2", "1.2_p1"])
+
+    def test_branch(self):
+        self.assertEqual(feeds.alpine_branch("3.21.0"), "v3.21")
+        self.assertEqual(feeds.alpine_branch("3.24"), "v3.24")
+        self.assertEqual(feeds.alpine_branch("3.25_alpha20261004"), "edge")
+
+    def test_parse(self):
+        r = scan_linux.parse(ALPINE_OUT)
+        self.assertEqual((r["os"], r["alpine"], r["patched"], r["kernel"]), ("Alpine Linux 3.21.0", "3.21.0", "2026-11-15", "6.12.7-2-virt"))
+        self.assertEqual(r["packages"], {"openssh": "9.9_p1-r2", "brotli": "1.1.0-r2", "musl": "1.2.5-r9", "linux-lts": "6.12.7-r2"})
+        with self.assertRaises(RuntimeError):
+            scan_linux.parse("##OS Alpine Linux 3.21.0\n##APK\n##END\n")
+
+    def test_remote_script_is_posix_sh(self):
+        s = scan_linux.remote_script([])
+        self.assertIn("/etc/alpine-release", s)
+        self.assertIn("apk list --installed", s)
+        self.assertNotIn("[[", s)
+        self.assertLess(s.index("##APK"), s.index("dnf "))
+
+    def test_match(self):
+        cves = scan_linux.match_alpine(scan_linux.parse(ALPINE_OUT)["packages"], SECDB)
+        # fixed in a newer version: open; fixed in the installed or an older version: not listed
+        self.assertEqual(sorted(cves), ["CVE-2099-0002", "CVE-2099-2001", "CVE-2099-2003"])
+        self.assertEqual(cves["CVE-2099-0002"]["updates"], {"openssh>=9.9_p2-r1"})
+        self.assertEqual(scan_linux.fix_text({"openssh>=9.9_p2-r1"}), "apk upgrade: openssh>=9.9_p2-r1")
+        self.assertEqual(scan_linux.fix_text({"openssl-3.2.2-6.el9_5.x86_64", "musl>=1.2.5-r10"}),
+                         "dnf update: openssl-3.2.2-6.el9_5.x86_64; apk upgrade: musl>=1.2.5-r10")
+
+    def test_secdb_and_nvd_feeds(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Config(data_dir=d)
+            json.dump({"packages": [{"pkg": {"name": "glib", "secfixes": {
+                "2.66.6-r0": ["CVE-2021-27219 GHSL-2021-045"], "0": ["CVE-2099-9999"], "2.80.5-r0": ["ALPINE-13661"]}}}]},
+                open(os.path.join(d, "alpine-secdb-v3.21-main.json"), "w"))
+            json.dump({"packages": []}, open(os.path.join(d, "alpine-secdb-v3.21-community.json"), "w"))
+            w = []
+            self.assertEqual(feeds.alpine_secdb(cfg, "v3.21", w), {"glib": [("2.66.6-r0", ["CVE-2021-27219"])]})
+            self.assertEqual(w, [])
+            json.dump({"release_branches": [{"rel_branch": "v3.21", "eol_date": "2026-11-01"}]},
+                      open(os.path.join(d, "alpine-releases.json"), "w"))
+            self.assertEqual(feeds.alpine_eol(cfg, w), {"v3.21": "2026-11-01"})
+            item = {"cve": {"metrics": {"cvssMetricV31": [{"type": "Secondary", "cvssData": {"baseSeverity": "MEDIUM"}},
+                                                          {"type": "Primary", "cvssData": {"baseSeverity": "HIGH"}}],
+                                        "cvssMetricV2": [{"baseSeverity": "LOW"}]}}}
+            self.assertEqual(feeds._nvd_severity(item), "HIGH")
+            self.assertEqual(feeds._nvd_severity({"cve": {"metrics": {}}}), "")
+            os.makedirs(os.path.join(d, "nvd"))
+            json.dump({"severity": "CRITICAL"}, open(os.path.join(d, "nvd", "CVE-2099-0001.json"), "w"))
+            cfg.nvd_budget = 0          # no network: cached values only, the rest reported as not known yet
+            self.assertEqual(feeds.nvd_severity(cfg, ["CVE-2099-0001", "CVE-2099-0005"], w), {"CVE-2099-0001": "CRITICAL"})
+            self.assertTrue(any("Severity of 1 CVEs" in x for x in w))
+
+    def test_scan_mixed_hosts(self):
+        cfg = Config(ssh_user="u", ssh_key_file="/k")
+        orig = (scan_linux.run_host, feeds.alpine_secdb, feeds.alpine_eol, feeds.nvd_severity)
+        scan_linux.run_host = lambda c, t, rk: scan_linux.parse(ALPINE_OUT if t["host"] == "alp" else LINUX_OUT)
+        feeds.alpine_secdb = lambda c, b, w: SECDB
+        feeds.alpine_eol = lambda c, w: {"v3.21": "2026-11-01"}
+        feeds.nvd_severity = lambda c, ids, w, log_fn=None: {"CVE-2099-2001": "CRITICAL", "CVE-2099-2003": "HIGH"}
+        try:
+            raw = scan_linux.scan(cfg, [{"id": 1, "host": "alp", "label": "k3s", "host_key": ""},
+                                        {"id": 2, "host": "rocky", "label": "Web", "host_key": ""}], lambda m: None, None)
+        finally:
+            scan_linux.run_host, feeds.alpine_secdb, feeds.alpine_eol, feeds.nvd_severity = orig
+        alp = [x for x in raw["systems"] if x["name"] == "alp"][0]
+        self.assertIn("out of support since 2026-11-01", alp["os"])
+        self.assertEqual((alp["notices"], alp["critical"], alp["important"], alp["cves"]), (2, 1, 1, 3))
+        self.assertTrue(any("out of support" in w for w in raw["warnings"]))
+        self.assertIn("Alpine", raw["subtitle"])
+        both = [f for f in raw["findings"] if f["cve"] == "CVE-2099-0002"][0]   # on both hosts, from dnf and from apk
+        self.assertEqual(both["systems"], ["alp", "rocky"])
+        self.assertIn("dnf update:", both["fix"])
+        self.assertIn("apk upgrade: openssh>=9.9_p2-r1", both["fix"])
+        sec = report.build_platform(raw, ranker())
+        self.assertIn("CVE-2099-0002", pri(sec))        # in KEV on both
+
 class Windows(unittest.TestCase):
     MONTHS = [("2026-Oct", {"products": {"11924": "Windows Server 2022 (Server Core installation)", "11923": "Windows Server 2022"},
                             "vulns": {"CVE-2099-0002": {"title": "Old", "fixes": {"11924": ["10.0.20348.3000"]}, "severity": {"11924": "Critical"}},
