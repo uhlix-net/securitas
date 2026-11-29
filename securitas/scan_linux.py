@@ -1,14 +1,20 @@
-"""Linux scanner: SSH to each host and list pending security advisories with `dnf updateinfo`.
+"""Linux scanner: SSH to each host and find the installed packages that have security fixes.
 
-Read-only: nothing is installed or changed on the host and no root access is needed. Works on RHEL-family
-systems with dnf (Rocky, Alma, RHEL, Oracle, Fedora). With `linux_repos` set, the host's own repositories are
-ignored and the given ones are used instead (useful when hosts point at a mirror that lags behind upstream).
+Read-only: nothing is installed or changed on the host and no root access is needed. The remote script is plain
+POSIX sh (some hosts have no bash) and picks the method from the host:
+  - RHEL family with dnf (Rocky, Alma, RHEL, Oracle, Fedora): pending security advisories from `dnf updateinfo`.
+    With `linux_repos` set, the host's own repositories are ignored and the given ones are used instead (useful
+    when hosts point at a mirror that lags behind upstream).
+  - Alpine Linux: the installed packages (`apk list --installed`) compared here with Alpine's security database
+    (secdb) for the host's release; severities come from the NVD, and a release past its end of support is flagged.
 """
 import collections
 import concurrent.futures
+import datetime
 import re
 import shlex
 
+from . import apkver, feeds
 from .report import worse
 
 SEV_WORDS = ("Critical", "Important", "Moderate", "Low", "Unknown", "None")
@@ -29,6 +35,16 @@ def remote_script(repos):
     # dnf must never read stdin (a GPG prompt would wait forever), hence </dev/null.
     return "\n".join([
         "export LC_ALL=C",
+        # Alpine: report the release and the installed packages; they are compared with secdb by Securitas
+        "if [ -f /etc/alpine-release ]; then",
+        '  echo "##OS Alpine Linux $(cat /etc/alpine-release)"',
+        '  echo "##KERNEL $(uname -r)"',
+        '  echo "##LASTUPD $(date -r /lib/apk/db/installed +%F 2>/dev/null)"',
+        '  echo "##APK"',
+        "  apk list --installed 2>/dev/null </dev/null",
+        '  echo "##END"',
+        "  exit 0",
+        "fi",
         'MAJ=$(. /etc/os-release; echo "${VERSION_ID%%.*}"); ARCH=$(uname -m)',
         'echo "##OS $(. /etc/os-release; echo "$NAME $VERSION_ID")"',
         'echo "##KERNEL $(uname -r)"',
@@ -46,8 +62,25 @@ def strip_version(nevra):
     return re.sub(r"-(\d+:)?\d[^-]*-[^-]+$", "", nevra)
 
 
+_APK_LINE = re.compile(r"^(\S+)-([^-\s]+-r\d+)\s+\S+\s+\{(\S+)\}")
+
+
+def parse_apk(listing):
+    """`apk list --installed` lines -> {source package (origin): installed version}. Subpackages of one source
+    package share its version; the oldest is kept if they ever differ."""
+    out = {}
+    for line in listing.splitlines():
+        m = _APK_LINE.match(line.strip())
+        if m:
+            _, ver, origin = m.groups()
+            if origin not in out or apkver.compare(ver, out[origin]) < 0:
+                out[origin] = ver
+    return out
+
+
 def parse(text):
-    """Parse the remote script's output. Returns a dict with os, patched, notices, critical, important, cves."""
+    """Parse the remote script's output. Returns a dict with os, patched, notices, critical, important, cves;
+    for Alpine hosts instead alpine (the release) and packages ({source package: version}), compared later."""
     def tag(name):
         m = re.search(r"^##%s (.*)$" % name, text, re.M)
         return m.group(1).strip() if m else ""
@@ -55,6 +88,14 @@ def parse(text):
         raise RuntimeError(tag("ERROR"))
     if "##END" not in text:
         raise RuntimeError("the scan did not finish: " + text.strip()[-300:])
+    if "##APK" in text:
+        listing = text.split("##APK", 1)[1].split("##END", 1)[0]
+        packages = parse_apk(listing)
+        if not packages:
+            raise RuntimeError("apk listed no installed packages: " + listing.strip()[:300])
+        os_name = tag("OS")
+        return {"os": os_name, "kernel": tag("KERNEL"), "patched": tag("LASTUPD"),
+                "alpine": os_name.rsplit(" ", 1)[-1], "packages": packages}
     summary, _, listing = text.partition("##LIST")
     num = lambda pat: int(m.group(1)) if (m := re.search(pat, summary)) else 0
     cves = collections.defaultdict(lambda: {"severity": "", "packages": set(), "updates": set()})
@@ -138,12 +179,64 @@ def test_host(cfg, target, record_key):
 def run_host(cfg, target, record_key):
     client = connect(cfg, target, record_key)
     try:
-        cmd = "bash -c %s" % shlex.quote(remote_script(cfg.linux_repos))
+        cmd = "sh -c %s" % shlex.quote(remote_script(cfg.linux_repos))
         _, out, err = client.exec_command(cmd, timeout=cfg.host_timeout)
         text = out.read().decode(errors="replace")
         return parse(text)
     finally:
         client.close()
+
+
+def match_alpine(packages, secdb):
+    """Installed packages vs Alpine's security database: {cve: {severity, packages, updates}} for every fix newer
+    than the installed version (same shape as the dnf results)."""
+    cves = collections.defaultdict(lambda: {"severity": "", "packages": set(), "updates": set()})
+    for origin, installed in packages.items():
+        for fixed, ids in secdb.get(origin, []):
+            if apkver.compare(installed, fixed) < 0:
+                for c in ids:
+                    cves[c]["packages"].add(origin)
+                    cves[c]["updates"].add("%s>=%s" % (origin, fixed))
+    return dict(cves)
+
+
+def alpine_results(cfg, results, warnings, log):
+    """Turn the Alpine hosts' package lists into findings: secdb per release, NVD severity, end-of-support dates."""
+    hosts = {h: r for h, r in results.items() if "alpine" in r}
+    if not hosts:
+        return
+    dbs = {}
+    for b in sorted({feeds.alpine_branch(r["alpine"]) for r in hosts.values()}):
+        dbs[b] = feeds.alpine_secdb(cfg, b, warnings)
+        log("linux: Alpine secdb %s: %d packages with security fixes" % (b, len(dbs[b])))
+    eol = feeds.alpine_eol(cfg, warnings)
+    today = datetime.date.today().isoformat()
+    for h, r in hosts.items():
+        b = feeds.alpine_branch(r["alpine"])
+        r["cves"] = match_alpine(r["packages"], dbs[b])
+        r["notices"] = len({p for v in r["cves"].values() for p in v["packages"]})
+        end = eol.get(b, "")
+        if end and end <= today:
+            r["os"] += " (out of support since %s)" % end
+            warnings.append("Linux host %s runs Alpine %s, out of support since %s: Alpine no longer publishes "
+                            "security fixes for it, so new vulnerabilities are not listed. Upgrade the release."
+                            % (h, r["alpine"], end))
+    sev = feeds.nvd_severity(cfg, {c for r in hosts.values() for c in r["cves"]}, warnings, log)
+    for r in hosts.values():
+        for c, v in r["cves"].items():
+            v["severity"] = sev.get(c, "")
+        levels = [v["severity"] for v in r["cves"].values()]
+        r["critical"] = sum(1 for s in levels if s == "CRITICAL")
+        r["important"] = sum(1 for s in levels if s == "HIGH")
+
+
+def fix_text(updates):
+    """'dnf update: <NEVRAs>' for RHEL-family hosts, 'apk upgrade: <package>>=<version>' for Alpine hosts."""
+    parts = []
+    for label, ups in (("dnf update", [u for u in updates if ">=" not in u]), ("apk upgrade", [u for u in updates if ">=" in u])):
+        if ups:
+            parts.append(label + ": " + ", ".join(ups[:3])[:120] + (" …" if len(ups) > 3 else ""))
+    return "; ".join(parts)
 
 
 def scan(cfg, targets, log, record_key):
@@ -158,12 +251,16 @@ def scan(cfg, targets, log, record_key):
             try:
                 results[t["host"]] = fut.result()
                 r = results[t["host"]]
-                log("linux: %s: %s, %d notices, %d CVEs" % (t["host"], r["os"], r["notices"], len(r["cves"])))
+                if "alpine" in r:
+                    log("linux: %s: %s, %d packages" % (t["host"], r["os"], len(r["packages"])))
+                else:
+                    log("linux: %s: %s, %d notices, %d CVEs" % (t["host"], r["os"], r["notices"], len(r["cves"])))
             except Exception as e:
                 msg = "%s: %s" % (type(e).__name__, e) if not str(e) else str(e)
                 results[t["host"]] = {"error": msg}
                 warnings.append("Linux host %s could not be scanned: %s" % (t["host"], msg))
                 log("linux: %s: FAILED %s" % (t["host"], msg))
+    alpine_results(cfg, {h: r for h, r in results.items() if "error" not in r}, warnings, log)
     systems, findings, all_ids = [], {}, set()
     for t in targets:
         r = results[t["host"]]
@@ -190,13 +287,14 @@ def scan(cfg, targets, log, record_key):
         up = sorted(f.pop("updates"))
         f["systems"] = sorted(f["systems"])
         f["component"] = ", ".join(main[:3]) + (" …" if len(main) > 3 else "")
-        f["fix"] = "dnf update: " + ", ".join(up[:3])[:120] + (" …" if len(up) > 3 else "")
+        f["fix"] = fix_text(up)
         rows.append(f)
     ok = [s for s in systems if s["status"] != "Scan failed"]
     return {
         "id": "linux", "title": "Linux",
-        "subtitle": "Servers: installed packages compared with the security advisories in their dnf repositories"
-                    if not cfg.linux_repos else "Servers: installed packages compared with upstream security advisories",
+        "subtitle": ("Servers: installed packages compared with the security advisories in their dnf repositories"
+                     if not cfg.linux_repos else "Servers: installed packages compared with upstream security advisories")
+                    + ("; Alpine hosts with Alpine's security database" if any("alpine" in r for r in results.values()) else ""),
         "totals": {"Servers scanned": len(ok), "Distinct CVEs": len(all_ids),
                    "Pending security notices": sum(s["notices"] for s in ok)},
         "systems_caption": "Servers",

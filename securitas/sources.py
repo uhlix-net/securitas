@@ -57,6 +57,31 @@ SOURCES = [
         "off": "Linux hosts are not scanned. The last results stay in the report, marked as no longer updated.",
     },
     {
+        "id": "alpine", "name": "Alpine Linux security database (secdb)", "kind": "platform", "platform": "linux",
+        "setting": "platform_linux", "toggle": False, "url_attr": "alpine_secdb_url",
+        "home": "https://secdb.alpinelinux.org/",
+        "refresh": "Downloaded at most twice a day per Alpine release (main and community); the last good copy is kept. "
+                   "Alpine's release list (end-of-support dates) is refreshed the same way.",
+        "what": "Alpine's own list, per release, of the package versions that fix each CVE. Alpine records few kernel "
+                "CVEs here, so the kernel is effectively not covered.",
+        "use": "The Linux section, for Alpine hosts: every installed package (by source package) older than a fixed "
+               "version is listed with the CVEs that fix addresses. A host on a release past its end of support is flagged: "
+               "Alpine publishes no new fixes for it, so new vulnerabilities do not appear.",
+        "off": "Follows the Linux switch above (dnf security advisories): Alpine hosts are scanned when Linux is.",
+    },
+    {
+        "id": "nvd", "name": "NIST National Vulnerability Database (NVD)", "kind": "platform", "platform": "linux",
+        "setting": "platform_linux", "toggle": False, "url_attr": "nvd_url",
+        "home": "https://nvd.nist.gov/developers/vulnerabilities",
+        "refresh": "Looked up per CVE and cached for 30 days (unrated CVEs are asked again after a day). NVD allows 5 "
+                   "requests per 30 seconds without an API key and 50 with one, so a scan spends at most a set time on "
+                   "lookups (10 minutes by default) and later scans rate the rest.",
+        "what": "The US National Vulnerability Database: CVSS scores and severities for published CVEs.",
+        "use": "The severity of the Alpine findings (the security database has none): the NVD's own CVSS score, newest "
+               "CVSS version first. CVEs not looked up yet show as Unknown.",
+        "off": "Follows the Linux switch above.",
+    },
+    {
         "id": "msrc", "name": "Microsoft Security Response Center (MSRC) release data", "kind": "platform",
         "platform": "windows", "setting": "platform_windows", "url_attr": "msrc_url",
         "home": "https://msrc.microsoft.com/update-guide/",
@@ -81,8 +106,10 @@ TOOLS = {
         "how": ["Securitas connects to each target over SSH with a key, as an account with no root or sudo rights.",
                 "The host key is recorded on first contact and checked on every later scan (or taken from a known_hosts "
                 "file when one is configured).",
-                "It runs one shell script (below). dnf reads repository metadata only; nothing is installed or changed, "
-                "and --assumeno answers no to any prompt."],
+                "It runs one POSIX shell script (below). On RHEL-family hosts dnf reads repository metadata only; "
+                "nothing is installed or changed, and --assumeno answers no to any prompt.",
+                "On Alpine hosts the script only prints the release and the installed packages (apk list --installed); "
+                "Securitas compares them with Alpine's security database itself."],
     },
     "windows": {
         "title": "Windows",
@@ -112,6 +139,14 @@ def status(cfg, feed_src):
                  key=lambda d: d or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc))
     out["msrc"] = {"version": ("%d months cached, %s to %s" % (len(months), months[0], months[-1])) if months else "",
                    "fetched": newest}
+    secdb = sorted(glob.glob(os.path.join(cfg.data_dir, "alpine-secdb-*-main.json")))
+    branches = [os.path.basename(p)[len("alpine-secdb-"):-len("-main.json")] for p in secdb]
+    out["alpine"] = {"version": ("Releases %s" % ", ".join(branches)) if branches else "",
+                     "fetched": max((_age(p) for p in secdb), default=None,
+                                    key=lambda d: d or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc))}
+    nvd = glob.glob(os.path.join(cfg.data_dir, "nvd", "*.json"))
+    out["nvd"] = {"version": ("%d CVE severities cached%s" % (len(nvd), "" if cfg.nvd_api_key else "; no API key")) if nvd else "",
+                  "fetched": None}
     for s in SOURCES:
         if s.get("url_attr"):
             out[s["id"]]["url"] = getattr(cfg, s["url_attr"])

@@ -28,6 +28,16 @@ config:
   kevUrl: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
   epssUrl: https://epss.empiricalsecurity.com/epss_scores-current.csv.gz
   msrcUrl: https://api.msrc.microsoft.com/cvrf/v3.0
+  # Alpine Linux hosts: Alpine's security database and release list, and NVD severities
+  alpineSecdbUrl: https://secdb.alpinelinux.org
+  alpineReleasesUrl: https://alpinelinux.org/releases.json
+  nvdUrl: https://services.nvd.nist.gov/rest/json/cves/2.0
+  # Seconds a scan spends on NVD lookups at most (the rest are rated by later scans)
+  nvdBudget: 600
+  # Optional NVD API key (https://nvd.nist.gov/developers/request-an-api-key): 50 instead of 5 requests per 30 s
+  nvdApiKeySecret:
+    name: ""
+    key: apiKey
 
 web:
   # The URL people use to open Securitas, e.g. https://securitas.example.com. Required for single sign-on.
@@ -111,7 +121,7 @@ scanning:
   # Targets seeded on first start ("linux:host[:label]" or "windows:host[:label]"); manage them on the Targets page later
   targets: []
   linux:
-    # SSH user on the hosts; it needs no root access (dnf updateinfo runs as that user)
+    # SSH user on the hosts; it needs no root access (dnf updateinfo, or apk list on Alpine, runs as that user)
     user: ""
     port: 22
     # Secret with the SSH private key

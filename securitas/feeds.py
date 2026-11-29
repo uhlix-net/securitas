@@ -1,4 +1,5 @@
-"""CISA KEV and EPSS feeds.
+"""Feeds: CISA KEV, EPSS, Microsoft security release data, Alpine's security database and release list, and
+NVD severities.
 
 Each download is cached in the data directory. If a download fails, the last good copy is used
 and the report says the data is stale. If there is no copy at all, the report is built without
@@ -10,6 +11,7 @@ import io
 import json
 import logging
 import os
+import re
 import time
 import urllib.request
 
@@ -183,4 +185,131 @@ def msrc_months(cfg, since, warnings, log_fn=None):
             out.append((i, json.load(open(path))))
         except Exception as e:
             warnings.append("Microsoft security release data for %s could not be read (%s)." % (i, e))
+    return out
+
+
+# ---------------------------------------------------------------- Alpine Linux (secdb, release dates) and NVD severity
+
+def alpine_branch(release):
+    """'3.21.0' -> 'v3.21'; development releases ('3.23_alpha20251004', '3.23.0_rc1') -> 'edge'."""
+    m = re.match(r"^(\d+)\.(\d+)(?:\.\d+)?$", (release or "").strip())
+    return "v%s.%s" % m.groups() if m else "edge"
+
+
+_CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b")
+
+
+def alpine_secdb(cfg, branch, warnings):
+    """Alpine's security database for one branch (main + community): {source package: [(fixed version, [CVE])]}.
+    Entries fixed in version '0' (the package was never affected) are left out; only CVE IDs are kept."""
+    out = {}
+    for repo in ("main", "community"):
+        url = "%s/%s/%s.json" % (cfg.alpine_secdb_url.rstrip("/"), branch, repo)
+        path, fresh = _fetch(url, os.path.join(cfg.data_dir, "alpine-secdb-%s-%s.json" % (branch, repo)), cfg.alpine_max_age)
+        if not path:
+            warnings.append("The Alpine security database for %s/%s could not be downloaded." % (branch, repo))
+            continue
+        if not fresh:
+            warnings.append("The Alpine security database for %s/%s could not be refreshed; the last copy is used."
+                            % (branch, repo))
+        try:
+            doc = json.load(open(path))
+        except Exception as e:
+            warnings.append("The Alpine security database for %s/%s could not be read (%s)." % (branch, repo, e))
+            continue
+        for p in doc.get("packages") or []:
+            pkg = p.get("pkg") or {}
+            fixes = []
+            for ver, ids in (pkg.get("secfixes") or {}).items():
+                cves = sorted({c for i in ids or [] for c in _CVE_RE.findall(str(i))})
+                if ver != "0" and cves:
+                    fixes.append((ver, cves))
+            if pkg.get("name") and fixes:
+                out.setdefault(pkg["name"], []).extend(fixes)
+    return out
+
+
+def alpine_eol(cfg, warnings):
+    """{'v3.21': '2026-11-01', ...}: end of support per Alpine branch (empty if the list is unavailable)."""
+    path, _ = _fetch(cfg.alpine_releases_url, os.path.join(cfg.data_dir, "alpine-releases.json"), cfg.alpine_max_age)
+    if not path:
+        warnings.append("Alpine's release list could not be downloaded, so end-of-support dates are not shown.")
+        return {}
+    try:
+        doc = json.load(open(path))
+        return {b["rel_branch"]: b.get("eol_date", "") for b in doc.get("release_branches", []) if b.get("rel_branch")}
+    except Exception as e:
+        warnings.append("Alpine's release list could not be read (%s)." % e)
+        return {}
+
+
+_SEV_FIELDS = ("cvssMetricV31", "cvssMetricV30", "cvssMetricV40", "cvssMetricV2")
+
+
+def _nvd_severity(item):
+    """Base severity of an NVD 2.0 CVE item: the primary (NVD) score first, newest CVSS version first."""
+    metrics = (item.get("cve") or {}).get("metrics") or {}
+    for f in _SEV_FIELDS:
+        ms = metrics.get(f) or []
+        ms = sorted(ms, key=lambda m: 0 if m.get("type") == "Primary" else 1)
+        for m in ms:
+            sev = (m.get("cvssData") or {}).get("baseSeverity") or m.get("baseSeverity")
+            if sev:
+                return sev.upper()
+    return ""
+
+
+def nvd_severity(cfg, cves, warnings, log_fn=None):
+    """{cve: 'CRITICAL'|'HIGH'|'MEDIUM'|'LOW'|''} from the NVD API, one request per CVE, cached in the data directory
+    (re-read after nvd_max_age). NVD allows 5 requests per 30 s without an API key and 50 with one, so lookups pause
+    between requests and stop after nvd_budget seconds; the rest stay unrated until a later scan fills them in."""
+    d = os.path.join(cfg.data_dir, "nvd")
+    os.makedirs(d, exist_ok=True)
+    out, todo = {}, []
+    for c in sorted(set(cves)):
+        path = os.path.join(d, c + ".json")
+        if os.path.exists(path):
+            try:
+                out[c] = json.load(open(path)).get("severity", "")
+            except Exception:
+                pass
+            # unrated CVEs (NVD often scores them days after publication) are asked again after a day
+            max_age = cfg.nvd_max_age if out.get(c) else 86400
+            if c in out and time.time() - os.path.getmtime(path) < max_age:
+                continue
+        todo.append(c)
+    if not todo:
+        return out
+    pause = 0.7 if cfg.nvd_api_key else 6.5
+    start, done, failed = time.time(), 0, 0
+    for c in todo:
+        if time.time() - start >= cfg.nvd_budget:
+            break
+        headers = {"User-Agent": UA, "Accept": "application/json"}
+        if cfg.nvd_api_key:
+            headers["apiKey"] = cfg.nvd_api_key
+        try:
+            req = urllib.request.Request("%s?cveId=%s" % (cfg.nvd_url, c), headers=headers)
+            with urllib.request.urlopen(req, timeout=60) as r:
+                doc = json.load(r)
+            items = doc.get("vulnerabilities") or []
+            sev = _nvd_severity(items[0]) if items else ""
+            tmp = os.path.join(d, c + ".json.tmp")
+            with open(tmp, "w") as f:
+                json.dump({"severity": sev}, f)
+            os.replace(tmp, os.path.join(d, c + ".json"))
+            out[c] = sev
+            done += 1
+        except Exception as e:
+            failed += 1
+            log.warning("NVD lookup failed for %s: %s", c, e)
+            if failed >= 5 and not done:
+                break
+        time.sleep(pause)
+    left = len([c for c in todo if c not in out])
+    if log_fn:
+        log_fn("NVD: %d severities looked up, %d cached, %d left for later" % (done, len(out) - done, left))
+    if left:
+        warnings.append("Severity of %d CVEs is not known yet (NVD lookups are rate-limited%s); later scans fill them in."
+                        % (left, "" if cfg.nvd_api_key else "; an NVD API key speeds this up"))
     return out

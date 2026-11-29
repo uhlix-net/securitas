@@ -12,6 +12,8 @@ serves the results as web pages with an **Export to PDF** button.
 - **Three platforms.**
   - **Kubernetes:** reads the vulnerability reports that [Trivy Operator](https://aquasecurity.github.io/trivy-operator/) keeps in the cluster.
   - **Linux (RHEL family):** connects over SSH and lists pending security advisories with `dnf updateinfo`.
+  - **Linux (Alpine):** connects over SSH, lists the installed packages and compares them with Alpine's security
+    database (secdb) for the host's release; severities from the NVD; flags releases past their end of support.
   - **Windows:** connects over WinRM, reads the OS build and compares it with Microsoft's monthly security release data.
 - **Scans change nothing.** Nothing is installed or changed on the scanned systems, and the scan
   accounts need no root or admin rights.
@@ -41,7 +43,7 @@ serves the results as web pages with an **Export to PDF** button.
   has *Vulnerabilities* (summary, report, scans, schedules, sources) and *Compliance* (summary, report, scans,
   schedules, benchmarks), then *Targets*, *Audit log*, *Settings* and *About*.
 - **Transparent sources.** The Sources page (Vulnerabilities → Sources) explains every data source (CISA KEV, EPSS, Trivy, dnf
-  advisories, Microsoft release data), when it was last fetched, what turning it off changes, and shows
+  advisories, Alpine secdb, NVD, Microsoft release data), when it was last fetched, what turning it off changes, and shows
   the exact script each scanner runs on a host. KEV and EPSS can be turned off; each platform can be
   turned off.
 - **Compliance benchmark library.** Admins upload [Ansible-Lockdown](https://github.com/ansible-lockdown)
@@ -282,7 +284,8 @@ flowchart LR
   sched[Schedules and<br/>Run scan button] --> q[(Scan queue<br/>PostgreSQL)]
   q --> w[Scan worker]
   trivy[Trivy Operator<br/>VulnerabilityReports] -->|list, read-only| w
-  linux[Linux hosts] -->|SSH: dnf updateinfo| w
+  linux[Linux hosts] -->|SSH: dnf updateinfo<br/>or apk list| w
+  alpine[Alpine secdb,<br/>NVD severities] --> w
   win[Windows hosts] -->|WinRM: OS build| w
   msrc[Microsoft security<br/>release data] --> w
   kev[CISA KEV catalog] --> rank[Ranking]
