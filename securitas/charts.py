@@ -122,7 +122,7 @@ def _arc(cx, cy, r, a0, a1):
     return "M%.2f %.2f L%.2f %.2f A%.2f %.2f 0 %d 1 %.2f %.2f Z" % (cx, cy, x0, y0, r, r, 1 if a1 - a0 > math.pi else 0, x1, y1)
 
 
-def pie_svg(p, keys=None, var="lv", href="/report#", unit="CVEs"):
+def pie_svg(p, keys=None, var="lv", href="/report/", unit="CVEs"):
     """p: {"id", "title", "total", "levels": {level: count}}. Slices in `keys` order (most severe first by default),
     clockwise from 12 o'clock, coloured var(--<var>-<key>)."""
     LEVELS = keys or globals()["LEVELS"]

@@ -8,9 +8,15 @@ from .report import LEVEL_KEYS, LEVELS, is_priority, sev_level
 e = lambda s: html.escape(str(s), quote=True)
 
 
-def pdf_name(model):
+def pdf_name(model, platform=""):
     tag = ("-scan-%s" % re.sub(r"\D", "", model["label"])) if model.get("label") else ""
-    return "securitas-report-%s%s.pdf" % (model["date"], tag)
+    return "securitas-report-%s%s%s.pdf" % (model["date"], ("-" + platform) if platform else "", tag)
+
+
+def one_platform(model, pid):
+    """The model with only platform `pid` (None when the report has no such platform)."""
+    ps = [p for p in model.get("platforms", []) if p["id"] == pid]
+    return dict(model, platforms=ps) if ps else None
 
 
 def _sev(s):
@@ -71,7 +77,7 @@ PDF_MAX_ROWS = 500      # per platform: WeasyPrint needs ~250 MB per 1,000 rows 
 
 
 # Platforms whose servers can be filtered by OS and OS version on the report
-OS_FILTER_PLATFORMS = ("linux",)
+OS_FILTER_PLATFORMS = ("linux", "windows")
 
 
 def os_release(os_name):
@@ -112,7 +118,7 @@ def host_filter(p, view):
 def parse_view(params):
     """The report filter from the query string. `params` is a mapping with getlist (Starlette QueryParams) or a dict.
     sev=critical&sev=high (no sev, or none valid: every level); priority=1: priority CVEs only; p_<platform>=n: page;
-    os=<OS name> and osver=<OS name and major version>: only the Linux servers with that OS / version."""
+    os=<OS name> and osver=<OS name and major version>: only the servers with that OS / version (Linux and Windows)."""
     get = params.getlist if hasattr(params, "getlist") else (lambda k: params.get(k, []) if isinstance(params.get(k), list)
                                                              else [params[k]] if k in params else [])
     levels = [k for k in LEVEL_KEYS if k in set(get("sev"))] or list(LEVEL_KEYS)
@@ -148,7 +154,7 @@ def view_label(view):
     names = dict(LEVELS)
     lv = "all severity levels" if set(view["levels"]) == set(LEVEL_KEYS) else ", ".join(names[k] for k in view["levels"])
     osf = ", ".join(view.get("osver") or view.get("os") or [])
-    return lv + (", priority CVEs only" if view["priority_only"] else "") + ((", Linux: " + osf) if osf else "")
+    return lv + (", priority CVEs only" if view["priority_only"] else "") + ((", OS: " + osf) if osf else "")
 
 
 def filtered(p, view):
@@ -174,7 +180,7 @@ def filter_form(view, action, model=None):
     for pid, (fams, rels) in (os_choices(model) if model else {}).items():
         box = lambda name, v, on: '<label class="inline"><input type="checkbox" name="%s" value="%s"%s> %s</label>' % (
             name, e(v), " checked" if on else "", e(v))
-        osf += ('<fieldset><legend>Linux: OS</legend>%s</fieldset><fieldset><legend>Linux: OS version</legend>%s</fieldset>' % (
+        osf += ('<fieldset><legend>OS</legend>%s</fieldset><fieldset><legend>OS version</legend>%s</fieldset>' % (
             "".join(box("os", f, f in view.get("os", [])) for f in fams),
             "".join(box("osver", r, r in view.get("osver", [])) for r in rels)))
     return ('<form class="filters noprint" method="get" action="%s"><fieldset><legend>Show severity</legend>%s</fieldset>'
@@ -253,15 +259,19 @@ def _section(p, view=None, paged=False):
 STATUS_BADGE = {"done": "OK", "failed": "Scan failed", "partial": "Partial scan", "off": "Turned off"}
 
 
-def platform_nav(model, view=None):
+def platform_nav(model, view=None, base="#", current=None):
+    """Platform links with their CVE counts: anchors in one page (base '#'), or one page per platform
+    (base '/report/'; `current` is highlighted)."""
     view = view or default_view()
-    return "".join('<a href="#%s">%s <span>%s</span></a>' % (
-        e(p["id"]), e(p["title"]), ("off" if p.get("turned_off") else "failed") if p.get("no_results")
+    return "".join('<a href="%s%s"%s>%s <span>%s</span></a>' % (
+        e(base), e(p["id"]), ' class="on" aria-current="page"' if p["id"] == current else "", e(p["title"]),
+        ("off" if p.get("turned_off") else "failed") if p.get("no_results")
         else "%s%s" % (format(len(filtered(p, view)), ","), " !" if p.get("failure") else "")) for p in model["platforms"])
 
 
-def summary_table(model):
-    """Per-platform status and counts (the Summary page's table), shown first in the report and the PDF."""
+def summary_table(model, link_base="#"):
+    """Per-platform status and counts (the Summary page's table), shown first in the report and the PDF.
+    link_base: where a platform name links to, + its id ('#' in the PDF, '/report/' on the web overview)."""
     from .report import summary
     rows = summary(model)
     if not rows:
@@ -275,8 +285,8 @@ def summary_table(model):
                  '<td class="n">%s</td><td class="n">%s</td><td class="n%s">%s</td><td class="n%s">%s</td><td class="n">%s</td>' % (
                      n(r["systems"]), n(r["priority"]), " hot" if r["kev"] else "", n(r["kev"]),
                      " hot" if r["critical"] else "", n(r["critical"]), n(r["high"])))
-        body.append('<tr><td><a href="#%s"><strong>%s</strong></a></td><td><span class="badge b-%s">%s</span></td>'
-                    '<td class="date">%s</td>%s</tr>' % (e(r["id"]), e(r["title"]), st, STATUS_BADGE[st], when, cells))
+        body.append('<tr><td><a href="%s%s"><strong>%s</strong></a></td><td><span class="badge b-%s">%s</span></td>'
+                    '<td class="date">%s</td>%s</tr>' % (e(link_base), e(r["id"]), e(r["title"]), st, STATUS_BADGE[st], when, cells))
         if r["failure"]:
             body.append('<tr class="failrow"><td colspan="8">%s</td></tr>' % e(r["failure"]))
     foot = ""
@@ -290,7 +300,7 @@ def summary_table(model):
             '</table></div></section>' % ("\n".join(body), foot))
 
 
-def report_body(model, view=None, paged=False):
+def report_body(model, view=None, paged=False, summary=True, platform_sections=True, link_base="#"):
     """Metadata box, one section per platform and the reading notes. `view`: the severity filter (default: every
     CVE); `paged`: split long CVE tables into pages (the web page; the PDF lists every matching row)."""
     view = view or default_view()
@@ -304,7 +314,8 @@ def report_body(model, view=None, paged=False):
         sections = ('<section><h2>No results yet</h2><p class="sub">No scan has finished yet. '
                     'Operators and admins can start one on the Scans page; scheduled scans run on their own.</p></section>')
     else:
-        sections = summary_table(model) + "\n" + "\n".join(_section(p, view, paged) for p in model["platforms"])
+        sections = ((summary_table(model, link_base) if summary else "") + "\n" +
+                    ("\n".join(_section(p, view, paged) for p in model["platforms"]) if platform_sections else ""))
     kev_on, epss_on = model.get("kev_on", True), model.get("epss_on", True)
     if kev_on and epss_on:
         rule = ("A CVE is a priority when it is in the CISA Known Exploited Vulnerabilities (KEV) catalog, or its EPSS score "

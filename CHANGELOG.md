@@ -19,10 +19,14 @@ Alpine Linux hosts in the Linux platform.
   scanned* explains the Alpine part.
 - **CVEs over time** (Home and *Vulnerabilities → Summary*) shows **Critical and High** by default; checkboxes add
   Medium, Low and Unknown (*Show*). The choice is kept when switching between daily, weekly and monthly.
-- **Linux OS filters** on the report (and a scan's report): **Linux: OS** (e.g. Rocky Linux, Alpine Linux) and
-  **Linux: OS version** (major version, e.g. Rocky Linux 9; Alpine by release branch, e.g. Alpine Linux 3.21), built
-  from the servers in the report. Filtering keeps only those servers in the server table and only the CVEs on them,
-  each listing only those servers; the PDF export follows the filter.
+- **One page per platform:** *Vulnerabilities → Report* is now an overview (the summary table and *Export all to
+  PDF*); each platform has its own page, `/report/<platform>` (Kubernetes, Linux, Windows), with its servers, CVEs,
+  filters and its own PDF export (`/report/<platform>.pdf`). Links from Home, the Summary and the pie charts open the
+  platform's page. A scan's report (Scans → #n) still shows every platform on one page.
+- **OS filters** on the Linux and Windows pages: **OS** (e.g. Rocky Linux, Alpine Linux, Windows Server) and **OS
+  version** (major version, e.g. Rocky Linux 9, Windows Server 2022; Alpine by release branch, e.g. Alpine Linux
+  3.21), built from the servers in the report. Filtering keeps only those servers in the server table and only the
+  CVEs on them, each listing only those servers; the PDF export follows the filter.
 
 ### Changed
 
