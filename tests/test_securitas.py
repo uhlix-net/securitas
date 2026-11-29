@@ -369,6 +369,46 @@ class Alpine(unittest.TestCase):
         sec = report.build_platform(raw, ranker())
         self.assertIn("CVE-2099-0002", pri(sec))        # in KEV on both
 
+
+class ViewFilters(unittest.TestCase):
+    def test_history_levels(self):
+        self.assertEqual(report.history_levels({}), ["critical", "high"])
+        self.assertEqual(report.history_levels({"sev": ["medium", "bogus"]}), ["medium"])
+        self.assertEqual(report.history_levels({"sev": "low,critical"}), ["critical", "low"])
+        self.assertEqual(report.history_levels({"sev": ["nothing"]}), ["critical", "high"])
+
+    def test_os_release(self):
+        self.assertEqual(render.os_release("Rocky Linux 9.9"), ("Rocky Linux", "Rocky Linux 9"))
+        self.assertEqual(render.os_release("Alpine Linux 3.21.0 (out of support since 2026-11-01)"), ("Alpine Linux", "Alpine Linux 3.21"))
+        self.assertEqual(render.os_release("Red Hat Enterprise Linux 8.10"), ("Red Hat Enterprise Linux", "Red Hat Enterprise Linux 8"))
+        self.assertEqual(render.os_release(""), ("", ""))
+
+    def test_linux_os_filter(self):
+        p = {"id": "linux", "title": "Linux", "subtitle": "", "totals": {}, "systems_caption": "Servers", "affected_label": "Servers",
+             "system_columns": [{"key": "name", "label": "Server"}, {"key": "os", "label": "OS"}],
+             "systems": [{"name": "r1", "os": "Rocky Linux 9.9"}, {"name": "r8", "os": "Rocky Linux 8.10"},
+                         {"name": "a1", "os": "Alpine Linux 3.21.0 (out of support since 2026-11-01)"}],
+             "cves": [{"cve": "CVE-1", "severity": "High", "level": "high", "systems": ["r1", "a1"], "kev": "", "epss": 0, "priority": True,
+                       "title": "", "component": "", "fix": "", "status": "Open"},
+                      {"cve": "CVE-2", "severity": "Low", "level": "low", "systems": ["r8"], "kev": "", "epss": 0, "priority": False,
+                       "title": "", "component": "", "fix": "", "status": "Open"}]}
+        model = {"platforms": [p]}
+        self.assertEqual(render.os_choices(model), {"linux": (["Alpine Linux", "Rocky Linux"],
+                                                              ["Alpine Linux 3.21", "Rocky Linux 8", "Rocky Linux 9"])})
+        v = render.parse_view({"osver": ["Rocky Linux 9"]})
+        rows = render.filtered(p, v)
+        self.assertEqual([(r["cve"], r["systems"]) for r in rows], [("CVE-1", ["r1"])])
+        v = render.parse_view({"os": ["Rocky Linux"]})
+        self.assertEqual([r["cve"] for r in render.filtered(p, v)], ["CVE-1", "CVE-2"])
+        self.assertIn("2 of 3, filtered by OS", render._systems(p, v))
+        self.assertEqual(render.parse_view(urllib.parse.parse_qs(render.view_query(v)))["os"], ["Rocky Linux"])
+        self.assertEqual(len(render.filtered(p, render.default_view())), 2)
+        form = render.filter_form(render.parse_view({"osver": ["Alpine Linux 3.21"]}), "/report", model)
+        self.assertIn('name="osver" value="Alpine Linux 3.21" checked', form)
+        self.assertIn('name="os" value="Rocky Linux">', form)
+        win = dict(p, id="windows")                 # the OS filter is for Linux only
+        self.assertEqual(len(render.filtered(win, render.parse_view({"os": ["Rocky Linux"]}))), 2)
+
 class Windows(unittest.TestCase):
     MONTHS = [("2026-Oct", {"products": {"11924": "Windows Server 2022 (Server Core installation)", "11923": "Windows Server 2022"},
                             "vulns": {"CVE-2099-0002": {"title": "Old", "fixes": {"11924": ["10.0.20348.3000"]}, "severity": {"11924": "Critical"}},

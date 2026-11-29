@@ -185,6 +185,19 @@ def range_points(rng, today):
     return out[::-1]
 
 
+# "CVEs over time" shows these severity levels unless the viewer ticks others
+HISTORY_DEFAULT_LEVELS = ("critical", "high")
+
+
+def history_levels(params):
+    """Severity levels for the history graph from the query string (sev=critical&sev=high, or sev=critical,high);
+    the default (Critical and High) when none is valid."""
+    get = params.getlist if hasattr(params, "getlist") else (lambda k: params.get(k, []) if isinstance(params.get(k), list)
+                                                             else [params[k]] if k in params else [])
+    asked = {x.strip() for v in get("sev") for x in str(v).split(",")}
+    return [k for k in LEVEL_KEYS if k in asked] or list(HISTORY_DEFAULT_LEVELS)
+
+
 def history(stats, rng, today, platforms):
     """stats: [(platform, local scan date, total)] of good results, oldest first.
     Returns {"labels": [...], "series": [{"id", "title", "values": [int or None]}]}: None before a platform's first scan."""

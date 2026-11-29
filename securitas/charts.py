@@ -8,6 +8,7 @@ most severe = most contrast with the surface; Unknown is neutral grey).
 """
 import html
 import math
+import urllib.parse
 
 from .report import LEVELS, RANGES
 
@@ -32,10 +33,20 @@ def _nice_axis(v):
     return best or (max(4, math.ceil(v)), 1)
 
 
+def severity_switch(levels, base, keep=None, anchor="history"):
+    """Severity checkboxes for the "CVEs over time" graph (GET form, no script); keep: query parameters to carry."""
+    hidden = "".join('<input type="hidden" name="%s" value="%s">' % (e(k), e(v)) for k, v in (keep or {}).items())
+    boxes = "".join('<label class="inline"><input type="checkbox" name="sev" value="%s"%s> <span class="sev sev-%s">%s</span></label>' % (
+        k, " checked" if k in levels else "", k, e(name)) for k, name in LEVELS)
+    return ('<form class="filters sevpick noprint" method="get" action="%s#%s">%s<fieldset><legend>Severity shown</legend>%s'
+            '</fieldset><div class="fbtn"><button class="btn small primary" type="submit">Show</button></div></form>' % (
+                e(base), e(anchor), hidden, boxes))
+
+
 def range_switch(current, base="/vulnerabilities", param="range", anchor="history", keep=None):
     """Interval links. keep: other query parameters to carry over (e.g. the other graph's interval)."""
     links = []
-    extra = "".join("&%s=%s" % (k, v) for k, v in (keep or {}).items())
+    extra = "".join("&%s=%s" % (k, urllib.parse.quote(str(v), safe=",")) for k, v in (keep or {}).items())
     for key, (name, span, _) in RANGES.items():
         cls = ' class="on" aria-current="true"' if key == current else ""
         links.append('<a%s href="%s?%s=%s%s#%s">%s <span>(%s)</span></a>' % (cls, base, param, key, extra, anchor, name, span))

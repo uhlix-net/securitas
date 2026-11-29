@@ -117,17 +117,19 @@ class Jobs:
         if ids:
             log.info("history: statistics computed for %d earlier results", len(ids))
 
-    def history(self, rng):
-        """Summary page graph: distinct CVEs per platform over the range ('day', 'week' or 'month')."""
+    def history(self, rng, levels=None):
+        """Summary page graph: distinct CVEs per platform over the range ('day', 'week' or 'month'), counting only the
+        given severity levels (all levels when None)."""
         try:
             z = zoneinfo.ZoneInfo(self.cfg.timezone)
         except Exception:
             z = datetime.timezone.utc
         with self.db.Session() as s:
-            rows = s.execute(select(ResultStats.platform, ResultStats.scanned_at, ResultStats.total)
+            rows = s.execute(select(ResultStats.platform, ResultStats.scanned_at, ResultStats.total, ResultStats.levels)
                              .where(ResultStats.status.in_(("done", "partial")))
                              .order_by(ResultStats.scanned_at, ResultStats.result_id)).all()
-        stats = [(p, at.astimezone(z).date(), total) for p, at, total in rows]
+        count = (lambda total, lv: total) if levels is None else (lambda total, lv: sum((lv or {}).get(k, 0) for k in levels))
+        stats = [(p, at.astimezone(z).date(), count(total, lv)) for p, at, total, lv in rows]
         return report.history(stats, rng, datetime.datetime.now(z).date(), PLATFORMS)
 
     def compliance_history(self, rng):

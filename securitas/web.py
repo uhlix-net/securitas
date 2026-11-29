@@ -501,10 +501,13 @@ def create_app(cfg, db, jobs):
         tot = {k: sum(r[k] for r in rows) for k in ("systems", "priority", "kev", "critical", "high")}
         rng = request.query_params.get("range", report.DEFAULT_RANGE)
         rng = rng if rng in report.RANGES else report.DEFAULT_RANGE
+        hlv = report.history_levels(request.query_params)
         return a.page(request, "summary.html", {"user": user, "sess": request.state.sess, "title": "Summary", "model": m,
                                                 "rows": rows, "tot": tot, "range": rng,
-                                                "range_switch": charts.range_switch(rng, "/vulnerabilities"),
-                                                "history": charts.history_svg(jobs.history(rng)),
+                                                "range_switch": charts.range_switch(rng, "/vulnerabilities", keep=sev_keep(hlv)),
+                                                "history": charts.history_svg(jobs.history(rng, hlv), what=history_what(hlv)),
+                                                "sev_switch": charts.severity_switch(hlv, "/vulnerabilities", keep={"range": rng}),
+                                                "history_levels": history_label(hlv),
                                                 "pies": charts.pies(report.platform_levels(m))})
 
     @api.get("/report")
@@ -514,7 +517,7 @@ def create_app(cfg, db, jobs):
         q = render.view_query(view)
         return a.page(request, "report.html", {"user": user, "sess": request.state.sess, "title": "Report", "model": m,
                                                "body": render.report_body(m, view, paged=True), "nav": render.platform_nav(m, view),
-                                               "filters": render.filter_form(view, "/report"),
+                                               "filters": render.filter_form(view, "/report", m),
                                                "pdf": "/report.pdf" + ("?" + q if q else ""), "pdf_name": render.pdf_name(m)})
 
     def pdf_response(m, key, view=None):
@@ -604,7 +607,7 @@ def create_app(cfg, db, jobs):
         q = render.view_query(view)
         return a.page(request, "scan.html", {"user": user, "sess": request.state.sess, "title": "Scan #%d" % sid, "scan": scan,
                                              "model": m, "body": render.report_body(m, view, paged=True) if m and m["platforms"] else "",
-                                             "filters": render.filter_form(view, "/scans/%d" % sid),
+                                             "filters": render.filter_form(view, "/scans/%d" % sid, m),
                                              "nav": render.platform_nav(m, view) if m else "",
                                              "pdf": "/scans/%d/report.pdf" % sid + ("?" + q if q else ""),
                                              "pdf_name": render.pdf_name(m) if m else ""},
@@ -1840,6 +1843,18 @@ def create_app(cfg, db, jobs):
         return charts.history_svg(jobs.compliance_history(rng), what="Average compliance score per platform",
                                   gid="chist", percent=True)
 
+    def history_label(levels):
+        names = dict(report.LEVELS)
+        return "every severity level" if set(levels) == set(report.LEVEL_KEYS) else " and ".join(
+            ", ".join(names[k] for k in levels).rsplit(", ", 1))
+
+    def sev_keep(levels):
+        """The history graph's severity choice as a query parameter, only when it isn't the default."""
+        return {} if list(levels) == list(report.HISTORY_DEFAULT_LEVELS) else {"sev": ",".join(levels)}
+
+    def history_what(levels):
+        return "Distinct CVEs per platform (%s)" % history_label(levels)
+
     @api.get("/")
     def home(request: Request, user=Depends(V)):
         m = jobs.current_model()
@@ -1850,6 +1865,7 @@ def create_app(cfg, db, jobs):
         crng = request.query_params.get("crange", report.DEFAULT_RANGE)
         crng = crng if crng in report.RANGES else report.DEFAULT_RANGE
         tab = "compliance" if request.query_params.get("tab") == "compliance" else "vulnerabilities"
+        hlv = report.history_levels(request.query_params)
         with db.Session() as s:
             crows, cpies, _ = compliance_charts(s)
         scores = [r["score"] for r in crows if r["score"] is not None]
@@ -1857,8 +1873,10 @@ def create_app(cfg, db, jobs):
                 "failed": sum(r["failed"] for r in crows), "score": round(sum(scores) / len(scores), 1) if scores else None}
         return a.page(request, "home.html", {
             "user": user, "sess": request.state.sess, "title": "Home", "tab": tab, "model": m, "vrows": vrows, "vtot": vtot,
-            "range": rng, "range_switch": charts.range_switch(rng, "/", keep={"tab": "vulnerabilities"}),
-            "history": charts.history_svg(jobs.history(rng)), "crange": crng,
+            "range": rng, "range_switch": charts.range_switch(rng, "/", keep={"tab": "vulnerabilities", **sev_keep(hlv)}),
+            "history": charts.history_svg(jobs.history(rng, hlv), what=history_what(hlv)), "crange": crng,
+            "sev_switch": charts.severity_switch(hlv, "/", keep={"tab": "vulnerabilities", "range": rng}),
+            "history_levels": history_label(hlv),
             "crange_switch": charts.range_switch(crng, "/", "crange", "chistory", keep={"tab": "compliance"}),
             "chistory": compliance_history_svg(crng),
             "vpies": charts.pies(report.platform_levels(m)), "crows": crows, "ctot": ctot, "cpies": cpies})

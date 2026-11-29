@@ -49,14 +49,19 @@ def _cell(value, typ):
     return '<td%s>%s</td>' % (' class="%s"' % cls if cls else "", e(value if value is not None else ""))
 
 
-def _systems(p):
+def _systems(p, view=None):
     cols = p["system_columns"]
     if not cols or not p["systems"]:
         return ""
+    hosts = host_filter(p, view or {})
+    systems = p["systems"] if hosts is None else [x for x in p["systems"] if x.get("name") in hosts]
+    caption = p["systems_caption"] + ("" if hosts is None else " (%d of %d, filtered by OS)" % (len(systems), len(p["systems"])))
     head = "".join("<th>%s</th>" % e(c.get("label", c["key"])) for c in cols)
-    rows = "\n".join("<tr>%s</tr>" % "".join(_cell(s.get(c["key"], ""), c.get("type", "text")) for c in cols) for s in p["systems"])
+    rows = "\n".join("<tr>%s</tr>" % "".join(_cell(s.get(c["key"], ""), c.get("type", "text")) for c in cols) for s in systems)
+    if not rows:
+        return '<h3>%s</h3><p class="muted">No server matches the OS filter.</p>' % e(caption)
     return '<h3>%s</h3><div class="scroll"><table><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>' % (
-        e(p["systems_caption"]), head, rows)
+        e(caption), head, rows)
 
 
 # ---------------------------------------------------------------- report view: severity filter and paging
@@ -65,9 +70,49 @@ PAGE_SIZE = 200
 PDF_MAX_ROWS = 500      # per platform: WeasyPrint needs ~250 MB per 1,000 rows and the chart's memory limit is 1 GiB
 
 
+# Platforms whose servers can be filtered by OS and OS version on the report
+OS_FILTER_PLATFORMS = ("linux",)
+
+
+def os_release(os_name):
+    """'Rocky Linux 9.9' -> ('Rocky Linux', 'Rocky Linux 9'); 'Alpine Linux 3.21.0 (out of support ...)' ->
+    ('Alpine Linux', 'Alpine Linux 3.21'): Alpine's releases are major.minor branches, others go by major version.
+    ('', '') when the OS is unknown."""
+    name = re.sub(r"\s*\(.*\)\s*$", "", os_name or "").strip()
+    m = re.match(r"^(.*?)\s+(\d+)(?:\.(\d+))?", name)
+    if not m:
+        return (name, name)
+    family = m.group(1)
+    ver = "%s.%s" % (m.group(2), m.group(3) or "0") if family.lower().startswith("alpine") else m.group(2)
+    return family, "%s %s" % (family, ver)
+
+
+def os_choices(model):
+    """{platform: (families, releases)} found on the servers of the platforms that can be filtered by OS."""
+    out = {}
+    for p in model.get("platforms", []):
+        if p["id"] in OS_FILTER_PLATFORMS and p.get("systems"):
+            rel = sorted({os_release(x.get("os", "")) for x in p["systems"] if x.get("os")})
+            out[p["id"]] = (sorted({f for f, _ in rel if f}), [r for _, r in rel if r])
+    return out
+
+
+def host_filter(p, view):
+    """The servers of platform p that the OS filters keep, or None when no OS filter applies to it."""
+    if p.get("id") not in OS_FILTER_PLATFORMS or not (view.get("os") or view.get("osver")):
+        return None
+    keep = set()
+    for x in p.get("systems", []):
+        fam, rel = os_release(x.get("os", ""))
+        if (not view.get("os") or fam in view["os"]) and (not view.get("osver") or rel in view["osver"]):
+            keep.add(x.get("name"))
+    return keep
+
+
 def parse_view(params):
     """The report filter from the query string. `params` is a mapping with getlist (Starlette QueryParams) or a dict.
-    sev=critical&sev=high (no sev, or none valid: every level); priority=1: priority CVEs only; p_<platform>=n: page."""
+    sev=critical&sev=high (no sev, or none valid: every level); priority=1: priority CVEs only; p_<platform>=n: page;
+    os=<OS name> and osver=<OS name and major version>: only the Linux servers with that OS / version."""
     get = params.getlist if hasattr(params, "getlist") else (lambda k: params.get(k, []) if isinstance(params.get(k), list)
                                                              else [params[k]] if k in params else [])
     levels = [k for k in LEVEL_KEYS if k in set(get("sev"))] or list(LEVEL_KEYS)
@@ -78,11 +123,13 @@ def parse_view(params):
                 pages[k[2:]] = max(1, int(get(k)[0]))
             except (ValueError, IndexError):
                 pass
-    return {"levels": levels, "priority_only": (get("priority") or [""])[0] == "1", "pages": pages}
+    clean = lambda vals: sorted({v.strip()[:80] for v in vals if v and v.strip()})
+    return {"levels": levels, "priority_only": (get("priority") or [""])[0] == "1", "pages": pages,
+            "os": clean(get("os")), "osver": clean(get("osver"))}
 
 
 def default_view():
-    return {"levels": list(LEVEL_KEYS), "priority_only": False, "pages": {}}
+    return {"levels": list(LEVEL_KEYS), "priority_only": False, "pages": {}, "os": [], "osver": []}
 
 
 def view_query(view, pages=None):
@@ -92,6 +139,7 @@ def view_query(view, pages=None):
         q += [("sev", k) for k in view["levels"]]
     if view["priority_only"]:
         q.append(("priority", "1"))
+    q += [("os", v) for v in view.get("os", [])] + [("osver", v) for v in view.get("osver", [])]
     q += [("p_" + k, str(v)) for k, v in sorted((pages or {}).items()) if v > 1]
     return urllib.parse.urlencode(q)
 
@@ -99,24 +147,39 @@ def view_query(view, pages=None):
 def view_label(view):
     names = dict(LEVELS)
     lv = "all severity levels" if set(view["levels"]) == set(LEVEL_KEYS) else ", ".join(names[k] for k in view["levels"])
-    return lv + (", priority CVEs only" if view["priority_only"] else "")
+    osf = ", ".join(view.get("osver") or view.get("os") or [])
+    return lv + (", priority CVEs only" if view["priority_only"] else "") + ((", Linux: " + osf) if osf else "")
 
 
 def filtered(p, view):
     lv = set(view["levels"])
-    return [r for r in p["cves"] if (r.get("level") or sev_level(r.get("severity", ""))) in lv
+    hosts = host_filter(p, view)
+    rows = [r for r in p["cves"] if (r.get("level") or sev_level(r.get("severity", ""))) in lv
             and (not view["priority_only"] or is_priority(r))]
+    if hosts is None:
+        return rows
+    # only CVEs on the kept servers, each listing only those servers
+    return [dict(r, systems=[x for x in r.get("systems", []) if x in hosts]) for r in rows
+            if any(x in hosts for x in r.get("systems", []))]
 
 
-def filter_form(view, action):
-    """Severity checkboxes and the priority switch, submitted with GET so the page needs no script."""
+def filter_form(view, action, model=None):
+    """Severity checkboxes, the priority switch and (for Linux) OS and OS version checkboxes built from the servers
+    in the report; submitted with GET so the page needs no script."""
     boxes = "".join('<label class="inline"><input type="checkbox" name="sev" value="%s"%s> <span class="sev sev-%s">%s</span></label>' % (
         k, " checked" if k in view["levels"] else "", k if k != "unknown" else "unknown", e(name)) for k, name in LEVELS)
     pri = '<label class="inline"><input type="checkbox" name="priority" value="1"%s> Priority CVEs only (CISA KEV or EPSS threshold)</label>' % (
         " checked" if view["priority_only"] else "")
+    osf = ""
+    for pid, (fams, rels) in (os_choices(model) if model else {}).items():
+        box = lambda name, v, on: '<label class="inline"><input type="checkbox" name="%s" value="%s"%s> %s</label>' % (
+            name, e(v), " checked" if on else "", e(v))
+        osf += ('<fieldset><legend>Linux: OS</legend>%s</fieldset><fieldset><legend>Linux: OS version</legend>%s</fieldset>' % (
+            "".join(box("os", f, f in view.get("os", [])) for f in fams),
+            "".join(box("osver", r, r in view.get("osver", [])) for r in rels)))
     return ('<form class="filters noprint" method="get" action="%s"><fieldset><legend>Show severity</legend>%s</fieldset>'
-            '<fieldset><legend>Ranking</legend>%s</fieldset><div class="fbtn"><button class="btn primary" type="submit">Apply</button> '
-            '<a class="btn" href="%s">Reset</a></div></form>' % (e(action), boxes, pri, e(action)))
+            '<fieldset><legend>Ranking</legend>%s</fieldset>%s<div class="fbtn"><button class="btn primary" type="submit">Apply</button> '
+            '<a class="btn" href="%s">Reset</a></div></form>' % (e(action), boxes, pri, osf, e(action)))
 
 
 def _pager(p, view, page, pages):
@@ -184,7 +247,7 @@ def _section(p, view=None, paged=False):
         return '<section id="%s"><h2>%s%s%s</h2>%s%s<p class="muted">No results: nothing from this platform is included in the report.</p></section>' % (
             e(p["id"]), e(p["title"]), badge, scanned, fail, warn)
     return '<section id="%s"><h2>%s%s%s</h2><p class="sub">%s</p>%s%s<div class="stats">%s</div>%s%s</section>' % (
-        e(p["id"]), e(p["title"]), badge, scanned, e(p["subtitle"]), fail, warn, totals, _systems(p), _cves(p, view, paged))
+        e(p["id"]), e(p["title"]), badge, scanned, e(p["subtitle"]), fail, warn, totals, _systems(p, view), _cves(p, view, paged))
 
 
 STATUS_BADGE = {"done": "OK", "failed": "Scan failed", "partial": "Partial scan", "off": "Turned off"}
