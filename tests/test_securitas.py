@@ -382,6 +382,7 @@ class ViewFilters(unittest.TestCase):
         self.assertEqual(render.os_release("Alpine Linux 3.21.0 (out of support since 2026-11-01)"), ("Alpine Linux", "Alpine Linux 3.21"))
         self.assertEqual(render.os_release("Red Hat Enterprise Linux 8.10"), ("Red Hat Enterprise Linux", "Red Hat Enterprise Linux 8"))
         self.assertEqual(render.os_release(""), ("", ""))
+        self.assertEqual(render.os_release("Windows Server 2022 (Server Core installation)"), ("Windows Server", "Windows Server 2022"))
 
     def test_linux_os_filter(self):
         p = {"id": "linux", "title": "Linux", "subtitle": "", "totals": {}, "systems_caption": "Servers", "affected_label": "Servers",
@@ -406,8 +407,8 @@ class ViewFilters(unittest.TestCase):
         form = render.filter_form(render.parse_view({"osver": ["Alpine Linux 3.21"]}), "/report", model)
         self.assertIn('name="osver" value="Alpine Linux 3.21" checked', form)
         self.assertIn('name="os" value="Rocky Linux">', form)
-        win = dict(p, id="windows")                 # the OS filter is for Linux only
-        self.assertEqual(len(render.filtered(win, render.parse_view({"os": ["Rocky Linux"]}))), 2)
+        k8s = dict(p, id="kubernetes")              # no OS filter for Kubernetes
+        self.assertEqual(len(render.filtered(k8s, render.parse_view({"osver": ["Rocky Linux 9"]}))), 2)
 
 class Windows(unittest.TestCase):
     MONTHS = [("2026-Oct", {"products": {"11924": "Windows Server 2022 (Server Core installation)", "11923": "Windows Server 2022"},
@@ -578,7 +579,7 @@ class Web(unittest.TestCase):
         page = self.c.get("/scans/1").text
         self.assertIn("CVE-2099-0002", page)
         self.assertNotIn("http-equiv=\"refresh\"", page)
-        self.assertIn("CVE-2099-0002", self.c.get("/report").text)
+        self.assertIn("CVE-2099-0002", self.c.get("/report/kubernetes").text)
         self.assertIn("#1", self.c.get("/scans").text)
         data = self.c.get("/scans/1/data.json").json()
         self.assertEqual(data["label"], "Scan #1")
@@ -695,12 +696,14 @@ class Web(unittest.TestCase):
         self._scan(["kubernetes"])
         page = self.c.get("/vulnerabilities").text
         self.assertIn("<title>Summary", page)
-        self.assertIn('href="/report#kubernetes"', page)
+        self.assertIn('href="/report/kubernetes"', page)
         m = self.jobs.current_model()
         row = report.summary(m)[0]
         self.assertEqual(row["priority"], len(pri(m["platforms"][0])))
         self.assertEqual(row["kev"], sum(1 for r in m["platforms"][0]["cves"] if r["kev"]))
-        self.assertIn('<section id="kubernetes">', self.c.get("/report").text)
+        self.assertIn('<section id="kubernetes">', self.c.get("/report/kubernetes").text)
+        self.assertNotIn('<section id="kubernetes">', self.c.get("/report").text)   # the overview has the summary only
+        self.assertEqual(self.c.get("/report/windows").status_code, 404)           # not in the report
         self.assertNotIn("CVE-2099-0002", page)          # the summary lists counts, not CVEs
 
     def test_summary_charts_and_report_filter(self):
@@ -717,12 +720,16 @@ class Web(unittest.TestCase):
         self.assertNotIn("<script", page)
         self.assertIn('aria-current="true" href="/vulnerabilities?range=month#history"', self.c.get("/vulnerabilities?range=month").text)
         self.assertIn('aria-current="true" href="/vulnerabilities?range=day#history"', self.c.get("/vulnerabilities?range=bogus").text)
-        rep_ = self.c.get("/report").text
+        rep_ = self.c.get("/report/kubernetes").text
         self.assertIn("CVE-2099-0003", rep_)                       # low, not a priority: listed now
         self.assertIn('name="sev" value="low" checked', rep_)
-        rep_ = self.c.get("/report?sev=critical").text
+        self.assertNotIn('name="os"', rep_)                         # no OS filter for Kubernetes
+        rep_ = self.c.get("/report/kubernetes?sev=critical").text
         self.assertNotIn("CVE-2099-0003", rep_)
-        self.assertIn('href="/report.pdf?sev=critical"', rep_)
+        self.assertIn('href="/report/kubernetes.pdf?sev=critical"', rep_)
+        pdf = self.c.get("/report/kubernetes.pdf?sev=critical")
+        self.assertEqual(pdf.headers["content-type"], "application/pdf")
+        self.assertIn("-kubernetes.pdf", pdf.headers["content-disposition"])
         self.assertNotIn("CVE-2099-0003", self.c.get("/report?priority=1").text)
         with self.db.Session() as s:
             st = s.scalars(select(ResultStats)).all()
@@ -767,16 +774,17 @@ class Web(unittest.TestCase):
         login(self.c, "admin", ADMIN_PW)
         self.jobs.scanners["windows"] = self.jobs._scan_windows
         sid = self._scan(["kubernetes", "windows"])
-        for path in ("/report", "/scans/%d" % sid):
+        for path, good in (("/report/windows", "/report/kubernetes"), ("/scans/%d" % sid, "/scans/%d" % sid)):
             page = self.c.get(path).text
             self.assertIn('id="windows"', page, path)
             self.assertIn("Scan failed", page, path)
             self.assertIn("no Windows targets are configured", page, path)
-            self.assertIn("CVE-2099-0002", page, path)      # the good platform is still listed
+            self.assertIn("CVE-2099-0002", self.c.get(good).text, path)      # the good platform is still listed
+        self.assertIn("Scan failed", self.c.get("/report").text)              # overview summary row
         self.assertIn("Scan failed", render.pdf_html(self.jobs.current_model()))
         summary = self.c.get("/").text
-        self.assertIn('href="/report#windows"', summary)
-        self.assertIn('href="/report#kubernetes"', summary)
+        self.assertIn('href="/report/windows"', summary)
+        self.assertIn('href="/report/kubernetes"', summary)
         self.assertIn("Scan failed", summary)
         self.assertIn("No results", summary)
 
@@ -784,14 +792,14 @@ class Web(unittest.TestCase):
         login(self.c, "admin", ADMIN_PW)
         self.jobs.scanners["windows"] = lambda say: dict(fake_kubernetes(say), id="windows", title="Windows")
         good = self._scan(["windows"])
-        page = self.c.get("/report").text
+        page = self.c.get("/report/windows").text
         self.assertNotIn("Scan failed", page)
 
         def broken(say):
             raise RuntimeError("WinRM <refused>")
         self.jobs.scanners["windows"] = broken
         bad = self._scan(["windows"])
-        page = self.c.get("/report").text
+        page = self.c.get("/report/windows").text
         self.assertIn("Scan failed", page)
         self.assertIn("The latest scan (#%d" % bad, page)
         self.assertIn("from scan #%d" % good, page)
@@ -1117,8 +1125,8 @@ class SettingsUI(unittest.TestCase):
             self.jobs.enqueue(s, ["kubernetes"], "manual", "admin")
         sid = self.jobs._claim()
         self.jobs.run_scan(sid)
-        for html_text in (self.c.get("/report").text, self.c.get("/scans/%d" % sid).text,
-                          render.pdf_html(self.jobs.current_model())):
+        self.assertIn('<table class="summary">', self.c.get("/report").text)        # overview: the summary table
+        for html_text in (self.c.get("/scans/%d" % sid).text, render.pdf_html(self.jobs.current_model())):
             self.assertIn('<table class="summary">', html_text)
             self.assertLess(html_text.index('<table class="summary">'), html_text.index('<section id="kubernetes">'))
 

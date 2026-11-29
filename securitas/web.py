@@ -512,13 +512,45 @@ def create_app(cfg, db, jobs):
 
     @api.get("/report")
     def current_report(request: Request, user=Depends(V)):
+        """Overview: the summary table; each platform has its own page (/report/<platform>)."""
         m = jobs.current_model()
+        return a.page(request, "report.html", {"user": user, "sess": request.state.sess, "title": "Report", "model": m,
+                                               "body": render.report_body(m, None, summary=True, platform_sections=False,
+                                                                          link_base="/report/"),
+                                               "nav": render.platform_nav(m, None, base="/report/"), "filters": "",
+                                               "pdf": "/report.pdf", "pdf_name": render.pdf_name(m),
+                                               "pdf_label": "Export all to PDF"})
+
+    def platform_or_404(m, pid):
+        sub = render.one_platform(m, pid)
+        if sub is None:
+            raise HTTPException(404, "The report has no platform %r." % pid if pid in PLATFORMS else "No such platform.")
+        return sub
+
+    @api.get("/report/{pid}.pdf")
+    def platform_pdf(request: Request, pid: str, user=Depends(V)):
+        m = jobs.current_model()
+        sub = platform_or_404(m, pid)
+        resp = pdf_response(sub, ("current", pid, json.dumps(sub, sort_keys=True, default=str).__hash__()),
+                            render.parse_view(request.query_params))
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % render.pdf_name(m, pid)
+        return resp
+
+    @api.get("/report/{pid}")
+    def platform_report(request: Request, pid: str, user=Depends(V)):
+        """One platform's section of the report, with its filters (severity, ranking; OS and OS version where the
+        servers have one)."""
+        m = jobs.current_model()
+        sub = platform_or_404(m, pid)
         view = render.parse_view(request.query_params)
         q = render.view_query(view)
-        return a.page(request, "report.html", {"user": user, "sess": request.state.sess, "title": "Report", "model": m,
-                                               "body": render.report_body(m, view, paged=True), "nav": render.platform_nav(m, view),
-                                               "filters": render.filter_form(view, "/report", m),
-                                               "pdf": "/report.pdf" + ("?" + q if q else ""), "pdf_name": render.pdf_name(m)})
+        title = sub["platforms"][0]["title"]
+        return a.page(request, "report.html", {"user": user, "sess": request.state.sess, "title": "%s report" % title,
+                                               "model": sub, "body": render.report_body(sub, view, paged=True, summary=False),
+                                               "nav": render.platform_nav(m, view, base="/report/", current=pid),
+                                               "filters": render.filter_form(view, "/report/" + pid, sub),
+                                               "pdf": "/report/%s.pdf" % pid + ("?" + q if q else ""),
+                                               "pdf_name": render.pdf_name(m, pid), "pdf_label": "Export %s to PDF" % title})
 
     def pdf_response(m, key, view=None):
         key = key + (render.view_query(view or render.default_view()),)
@@ -607,7 +639,7 @@ def create_app(cfg, db, jobs):
         q = render.view_query(view)
         return a.page(request, "scan.html", {"user": user, "sess": request.state.sess, "title": "Scan #%d" % sid, "scan": scan,
                                              "model": m, "body": render.report_body(m, view, paged=True) if m and m["platforms"] else "",
-                                             "filters": render.filter_form(view, "/scans/%d" % sid, m),
+                                             "filters": render.filter_form(view, "/scans/%d" % sid),
                                              "nav": render.platform_nav(m, view) if m else "",
                                              "pdf": "/scans/%d/report.pdf" % sid + ("?" + q if q else ""),
                                              "pdf_name": render.pdf_name(m) if m else ""},
