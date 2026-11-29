@@ -17,6 +17,12 @@ Alpine Linux hosts in the Linux platform.
   "(out of support since <date>)" with its OS and a warning on the report.
 - **Vulnerabilities → Sources** lists Alpine secdb and the NVD (they follow the Linux switch), and *How Linux is
   scanned* explains the Alpine part.
+- **CVEs over time** (Home and *Vulnerabilities → Summary*) shows **Critical and High** by default; checkboxes add
+  Medium, Low and Unknown (*Show*). The choice is kept when switching between daily, weekly and monthly.
+- **Linux OS filters** on the report (and a scan's report): **Linux: OS** (e.g. Rocky Linux, Alpine Linux) and
+  **Linux: OS version** (major version, e.g. Rocky Linux 9; Alpine by release branch, e.g. Alpine Linux 3.21), built
+  from the servers in the report. Filtering keeps only those servers in the server table and only the CVEs on them,
+  each listing only those servers; the PDF export follows the filter.
 
 ### Changed
 

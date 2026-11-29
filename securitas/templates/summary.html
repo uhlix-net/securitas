@@ -33,7 +33,8 @@
 {% if rows %}
 <section class="chartcard" id="history">
   <h2>CVEs over time {{ range_switch|safe }}</h2>
-  <p class="sub">Distinct CVEs per platform, every severity level, from the newest successful scan at the end of each {{ {"day": "day", "week": "week", "month": "month"}[range] }}. Hover a point for its value.</p>
+  <p class="sub">Distinct CVEs per platform ({{ history_levels }}), from the newest successful scan at the end of each {{ {"day": "day", "week": "week", "month": "month"}[range] }}. Critical and High are shown unless you tick other levels. Hover a point for its value.</p>
+  {{ sev_switch|safe }}
   {{ history|safe }}
 </section>
 <section class="chartcard" id="severity">
