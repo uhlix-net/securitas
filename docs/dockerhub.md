@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/uhlix-net/securitas/main/docs/icon.png" width="140" alt="Securitas logo"></p>
+
 # Securitas
 
 Vulnerabilities and compliance for Kubernetes, Linux and Windows. Securitas scans on a schedule or on demand,
@@ -5,10 +7,8 @@ ranks CVEs with the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/
 (KEV) catalog and [EPSS](https://www.first.org/epss/) scores, checks hosts against CIS benchmarks, keeps every
 scan in its history, and serves the results as web pages behind a sign-in, with an **Export to PDF** button.
 
-> **0.6.0** adds compliance exceptions (baseline or per server, shown as *Accepted* in yellow), the **Securitas
-> agent** for Linux (one-line install; Securitas copies the audit checks at scan time so every host runs the same
-> content), [benchmark packages built from the official CIS documents](https://github.com/uhlix-net/securitas-benchmarks),
-> a compliance report by test, a Certificates page and a friendlier schedule picker. See the
+> **0.6.1** adds **Kubernetes compliance** (CIS Kubernetes Benchmark), **Alpine Linux** hosts and a **new look**.
+> Removing a target now keeps its past results. See the
 > [changelog](https://github.com/uhlix-net/securitas/blob/main/CHANGELOG.md).
 
 ## Features
@@ -16,8 +16,10 @@ scan in its history, and serves the results as web pages behind a sign-in, with 
 - **Three platforms**
   - **Kubernetes:** reads the vulnerability reports that [Trivy Operator](https://aquasecurity.github.io/trivy-operator/) keeps in the cluster.
   - **Linux (RHEL family):** connects over SSH and lists pending security advisories with `dnf updateinfo`.
+  - **Linux (Alpine):** connects over SSH and compares the installed packages with Alpine's security database.
   - **Windows:** connects over WinRM, reads the OS build and compares it with Microsoft's monthly security release data.
-- **CIS compliance checks** for Linux (with the Securitas agent) and Windows Server, against
+- **CIS compliance checks** for Kubernetes (from Trivy Operator's reports), Linux (with the Securitas agent) and
+  Windows Server. Linux and Windows are checked against
   [benchmark packages built from the official CIS documents](https://github.com/uhlix-net/securitas-benchmarks):
   per-host and per-test results, scores, score history, and exceptions (baseline or per server) with reasons.
 - **Run scans whenever you want**
@@ -65,7 +67,7 @@ curl -fsS --cacert /path/ca.pem https://securitas.example.com/agent/install.sh |
 **Or by hand / with Ansible**, using the RPM from Securitas or from the [GitHub release](https://github.com/uhlix-net/securitas/releases):
 
 ```bash
-dnf install https://github.com/uhlix-net/securitas/releases/download/v0.6.0/securitas-agent-0.6.0-1.x86_64.rpm
+dnf install https://github.com/uhlix-net/securitas/releases/download/v0.6.1/securitas-agent-0.6.1-1.x86_64.rpm
 securitas-agent-setup --user svc-securitas --key 'ssh-ed25519 AAAA... securitas' --from 10.0.0.11,10.0.0.12
 ```
 
