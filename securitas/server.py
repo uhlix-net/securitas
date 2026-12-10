@@ -4,7 +4,7 @@ import os
 
 from sqlalchemy import select
 
-from . import __version__, auth
+from . import __version__, auth, purge
 from .db import Database, RoleMapping, User, audit
 from .jobs import Jobs
 from .web import create_app
@@ -46,6 +46,7 @@ def build(cfg, start_threads=True, scanners=None):
     jobs = Jobs(cfg, db, scanners)
     jobs.bootstrap()
     jobs.backfill_stats()
+    purge.purge_orphans(db)
     if start_threads:
         jobs.start()
     return create_app(cfg, db, jobs), db, jobs

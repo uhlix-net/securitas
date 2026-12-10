@@ -8,7 +8,7 @@ import zoneinfo
 from croniter import croniter
 from sqlalchemy import delete, select, update
 
-from . import feeds, k8s, report, scan_linux, scan_windows
+from . import feeds, k8s, purge, report, scan_linux, scan_windows
 from .config import PLATFORMS
 from .db import (Benchmark, ComplianceException, ComplianceResult, ComplianceScan, ComplianceSchedule, PlatformResult, ResultStats, Scan,
                  Schedule, Target, utcnow)
@@ -425,6 +425,8 @@ class Jobs:
 
     def _save_comp(self, cid, platform, x, status, error="", result=None, seconds=0):
         with self.db.Session() as s, s.begin():
+            if x.get("id") and s.get(Target, x["id"]) is None:
+                return                  # the target was removed while the scan was running
             if result and x.get("key"):
                 from .scan_compliance import apply_exceptions
                 apply_exceptions(result.get("rules") or [], result.setdefault("counts", {}), x["host"],
@@ -477,6 +479,7 @@ class Jobs:
         for p in platforms:
             t0 = time.time()
             status, raw, err = "done", None, ""
+            before = self._hosts(p)
             try:
                 if not self.settings.effective().platform_on(p):
                     raise RuntimeError("scanning of this platform is turned off (Vulnerabilities > Sources)")
@@ -489,6 +492,15 @@ class Jobs:
             except Exception as e:
                 log.exception("scan %d: %s", sid, p)
                 status, err = "failed", str(e) or type(e).__name__
+            gone = before - self._hosts(p)          # targets removed while the scan was running
+            if raw is not None and gone:
+                raw = purge.strip_hosts(raw, gone, "findings")
+                if not raw.get("systems"):
+                    say("%s: every scanned target was removed during the scan; nothing saved" % p)
+                    statuses.append("done")
+                    continue
+                if status != "done" and not raw.get("failed"):
+                    status, err = "done", ""
             if raw is not None:
                 # rank with feeds that include any IDs the scan found
                 sec = report.build_platform(raw, rk)
@@ -523,6 +535,10 @@ class Jobs:
                 s.execute(update(Scan).where(Scan.id == sid).values(log="\n".join(lines)))
         except Exception:
             log.exception("saving scan log")
+
+    def _hosts(self, platform):
+        with self.db.Session() as s:
+            return set(s.scalars(select(Target.host).where(Target.platform == platform)).all())
 
     def _targets(self, platform):
         with self.db.Session() as s:
