@@ -26,7 +26,7 @@
           <input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="rule" value="{{ x.id }}">{% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
           <select name="scope" aria-label="Exception for rule {{ x.id }}"><option value="">No exception</option>{% for k, label in scopes.items() %}<option value="{{ k }}"{% if cur and cur.scope == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
           <input type="text" name="reason" maxlength="2000" value="{{ cur.reason if cur else '' }}" placeholder="Reason" aria-label="Reason for the exception to rule {{ x.id }}">
-          <button class="btn">Save</button>
+          <button class="btn">{{ icon("save") }}Save</button>
         </form>
         {% endif %}{% endif %}
       </td>

@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import String, cast, delete, func, select
 
-from . import __version__, auth, charts, compliance, purge, render, report, scan_linux, scan_windows, schedule_ui, sources
+from . import __version__, auth, charts, compliance, icons, purge, render, report, scan_linux, scan_windows, schedule_ui, sources
 from .config import PLATFORMS
 from .settings import FIELDS, SettingsError
 from .db import (AuditEvent, Benchmark, BenchmarkFile, BenchmarkRule, ComplianceException, ComplianceResult, ComplianceScan, ComplianceSchedule, LoginState, PlatformResult, ResultStats, RoleMapping,
@@ -72,7 +72,7 @@ class App:
         self.env = Environment(loader=FileSystemLoader(os.path.join(os.path.dirname(__file__), "templates")),
                                autoescape=select_autoescape(["html"]), trim_blocks=True, lstrip_blocks=True)
         self.env.globals.update(can=auth.can, ROLES=auth.ROLES, ROLE_LABEL=auth.ROLE_LABEL, PLATFORMS=PLATFORMS,
-                                PLATFORM_LABEL=PLATFORM_LABEL, STATUS_LABEL=STATUS_LABEL, version=__version__,
+                                PLATFORM_LABEL=PLATFORM_LABEL, STATUS_LABEL=STATUS_LABEL, version=__version__, icon=icons.icon,
                                 fmt=lambda d: fmt_time(d, cfg.timezone), cfg=cfg)
         self.css = render.app_css()
         self._pdf = {}

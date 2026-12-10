@@ -3,35 +3,40 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">{% if refresh %}<meta http-equiv="refresh" content="{{ refresh }}">{% endif %}
 <title>{{ title }} · {{ cfg.title }}</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%231f4e79' d='M8 1l6 2v4c0 4-2.6 6.9-6 8-3.4-1.1-6-4-6-8V3z'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%232563eb' d='M8 1l6 2v4c0 4-2.6 6.9-6 8-3.4-1.1-6-4-6-8V3z'/%3E%3C/svg%3E">
 <style>{{ css|safe }}</style></head>
-<body>
+<body{% if user %} class="app"{% else %} class="anon"{% endif %}>
 {% set section = "home" if path == "/" else "about" if path == "/about" else "settings" if path.startswith("/settings") else "compliance" if path.startswith("/compliance") else "" if path.startswith(("/account", "/targets", "/audit")) else "vulnerabilities" %}
 {% set settings_any = user and settings_for(user.role) %}
 {% if user %}
-<div class="top">
-  <div class="brand">{{ cfg.title }}<small>Vulnerabilities and Compliance</small></div>
-  <nav class="nav" aria-label="Main">
-    <a href="/"{% if section == "home" %} class="on"{% endif %}>Home</a>
-    <a href="/vulnerabilities"{% if section == "vulnerabilities" %} class="on"{% endif %}>Vulnerabilities</a>
-    <a href="/compliance"{% if section == "compliance" %} class="on"{% endif %}>Compliance</a>
-    {% for href, label, perm in TOP_PAGES %}{% if can(user.role, perm) %}<a href="{{ href }}"{% if path.startswith(href) %} class="on"{% endif %}>{{ label }}</a>{% endif %}{% endfor %}
-    {% if settings_any %}<a href="/settings"{% if section == "settings" %} class="on"{% endif %}>Settings</a>{% endif %}
-    <a href="/about"{% if section == "about" %} class="on"{% endif %}>About</a>
+<div class="side">
+  <a class="brand" href="/"><span class="logo">{{ icon("check") }}</span><span>{{ cfg.title }}<small>Vulnerabilities and Compliance</small></span></a>
+  <nav class="menu" aria-label="Main">
+    <a href="/"{% if section == "home" %} class="on"{% endif %}>{{ icon("home") }}Home</a>
+    <a href="/vulnerabilities"{% if section == "vulnerabilities" %} class="on"{% endif %}>{{ icon("bug") }}Vulnerabilities</a>
+    <a href="/compliance"{% if section == "compliance" %} class="on"{% endif %}>{{ icon("check") }}Compliance</a>
+    {% for href, label, perm in TOP_PAGES %}{% if can(user.role, perm) %}<a href="{{ href }}"{% if path.startswith(href) %} class="on"{% endif %}>{{ icon({"/targets": "server", "/audit": "list"}.get(href, "info")) }}{{ label }}</a>{% endif %}{% endfor %}
+    {% if settings_any %}<a href="/settings"{% if section == "settings" %} class="on"{% endif %}>{{ icon("settings") }}Settings</a>{% endif %}
+    <a href="/about"{% if section == "about" %} class="on"{% endif %}>{{ icon("info") }}About</a>
   </nav>
-  <div class="right">
-    <form method="post" action="/account/theme" class="seg" aria-label="Theme">
+  <div class="foot">
+    <form method="post" action="/account/theme" class="themes" aria-label="Theme">
       <input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
-      {% for t, lab in (("system", "System"), ("light", "Light"), ("dark", "Dark")) %}
-      <button name="theme" value="{{ t }}"{% if theme == t %} class="on" aria-pressed="true"{% endif %} title="{{ lab }} theme">{{ lab }}</button>
+      {% for t, lab, ic in (("system", "System", "monitor"), ("light", "Light", "sun"), ("dark", "Dark", "moon")) %}
+      <button name="theme" value="{{ t }}"{% if theme == t %} class="on" aria-pressed="true"{% endif %} title="{{ lab }} theme">{{ icon(ic) }}<span>{{ lab }}</span></button>
       {% endfor %}
     </form>
-    <a class="who" href="/account"><strong>{{ user.display_name or user.username }}</strong> · {{ ROLE_LABEL[user.role] }}</a>
-    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><button class="btn small">Sign out</button></form>
+    <a class="who" href="/account">{{ icon("user") }}<span><strong>{{ user.display_name or user.username }}</strong><small>{{ ROLE_LABEL[user.role] }}</small></span></a>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><button class="signout">{{ icon("logout") }}Sign out</button></form>
   </div>
 </div>
 {% endif %}
 <main>
+{% if user %}
+<header class="pagehead">
+  <h1>{{ {"home": "Dashboard", "vulnerabilities": "Vulnerabilities", "compliance": "Compliance", "settings": "Settings", "about": "About"}.get(section) or title }}</h1>
+</header>
+{% endif %}
 {% if user and section in SECTIONS %}
 <nav class="subnav" aria-label="{{ section|capitalize }}">
   {% for href, label, perm in SECTIONS[section] %}{% if can(user.role, perm) %}<a href="{{ href }}"{% if path == href or (href not in ("/vulnerabilities", "/compliance") and path.startswith(href)) %} class="on"{% endif %}>{{ label }}</a>{% endif %}{% endfor %}
@@ -43,8 +48,8 @@
   {% for key, label, perm, _ in SETTINGS_PAGES %}{% if can(user.role, perm) %}<a href="/settings/{{ key }}"{% if path.startswith("/settings/" ~ key) %} class="on"{% endif %}>{{ label }}</a>{% endif %}{% endfor %}
 </nav>
 {% endif %}
-{% if ok %}<div class="flash ok">{{ ok }}</div>{% endif %}
-{% if err %}<div class="flash err">{{ err }}</div>{% endif %}
+{% if ok %}<div class="flash ok">{{ icon("ok") }}<div>{{ ok }}</div></div>{% endif %}
+{% if err %}<div class="flash err">{{ icon("alert") }}<div>{{ err }}</div></div>{% endif %}
 {% block content %}{% endblock %}
 </main>
 </body></html>

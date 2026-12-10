@@ -26,7 +26,7 @@
     </fieldset>
     <div class="row sched-row">
       {% if not hide_cron %}<div><label for="cr-{{ p }}">Cron (Advanced)</label><input id="cr-{{ p }}" type="text" class="mono" name="cron" value="{{ f.cron if f.freq == 'advanced' else (r.cron if r else '') }}" size="18"></div>{% endif %}
-      <div><button class="btn">Save</button></div>
+      <div><button class="btn">{{ icon("save") }}Save</button></div>
     </div>
   </form>
 </section>

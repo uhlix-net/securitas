@@ -26,10 +26,10 @@
         <form method="post" action="/settings/users/{{ u.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="{{ 'enable' if u.disabled else 'disable' }}"><button class="btn small">{{ "Enable" if u.disabled else "Disable" }}</button></form>
         {% if u.source == "local" %}
         <form method="post" action="/settings/users/{{ u.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="password">
-          <div class="row"><input type="password" name="password" placeholder="New password" autocomplete="new-password" size="14" aria-label="New password for {{ u.username }}" required><button class="btn small">Reset</button></div></form>
+          <div class="row"><input type="password" name="password" placeholder="New password" autocomplete="new-password" size="14" aria-label="New password for {{ u.username }}" required><button class="btn small">{{ icon("refresh") }}Reset</button></div></form>
         {% endif %}
         <form method="post" action="/settings/users/{{ u.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="delete">
-          <div class="row"><label class="inline"><input type="checkbox" name="confirm" required> Confirm</label><button class="btn small danger">Delete</button></div></form>
+          <div class="row"><label class="inline"><input type="checkbox" name="confirm" required> Confirm</label><button class="btn small danger">{{ icon("trash") }}Delete</button></div></form>
       {% elif u.username == bootstrap or (u.source == "local" and u.username == BUILTIN_ADMIN) %}<span class="muted small">Managed by the deployment</span>{% endif %}</td>
     </tr>
     {% endfor %}
@@ -43,7 +43,7 @@
       <div><label for="nd">Name</label><input id="nd" type="text" name="display_name"></div>
       <div><label for="np">Password</label><input id="np" type="password" name="password" autocomplete="new-password" required></div>
       <div><label for="nr">Role</label><select id="nr" name="role">{% for r in ROLES %}<option value="{{ r }}">{{ ROLE_LABEL[r] }}</option>{% endfor %}</select></div>
-      <div><button class="btn primary">Add user</button></div>
+      <div><button class="btn primary">{{ icon("plus") }}Add user</button></div>
     </div>
     <p class="hint">At least 12 characters. Use a local account for break-glass access or for people outside the directory.</p>
   </form>
@@ -54,7 +54,7 @@
     <thead><tr><th>Permission</th><th>Viewer</th><th>Operator</th><th>Admin</th></tr></thead>
     <tbody>
     {% for label, perm in (("View the report and scan history, export PDF", "view"), ("Run scans now", "scan.run"), ("Change schedules", "schedule.edit"), ("Change scan targets", "target.edit"), ("Manage users", "user.manage"), ("Authentication settings and role mappings", "auth.manage"), ("Compliance exceptions (accept failed rules)", "compliance.exception"), ("Replace the web site's TLS certificate", "tls.manage"), ("Audit log", "audit.view")) %}
-    <tr><td>{{ label }}</td>{% for r in ROLES %}<td>{{ "Yes" if can(r, perm) else "" }}</td>{% endfor %}</tr>
+    <tr><td>{{ label }}</td>{% for r in ROLES %}<td>{% if can(r, perm) %}<span class="yes">{{ icon("ok") }} Yes</span>{% endif %}</td>{% endfor %}</tr>
     {% endfor %}
     </tbody></table></div>
 </section>

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="login">
-  <div class="brand">{{ cfg.title }}</div>
+  <div class="brand"><span class="logo">{{ icon("check") }}</span>{{ cfg.title }}<small>Vulnerabilities and Compliance</small></div>
   <section>
     <h2>Sign in</h2>
     {% if password_form %}
@@ -18,6 +18,6 @@
     {% endif %}
     {% if not password_form and not sso %}<p class="muted">No sign-in method is configured.</p>{% endif %}
   </section>
-  <p class="hint" style="text-align:center">Securitas {{ version }}</p>
+  <p class="hint">Securitas {{ version }}</p>
 </div>
 {% endblock %}

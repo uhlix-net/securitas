@@ -25,7 +25,7 @@
     {% endfor %}
     </tbody>
   </table></div>
-  {% if can(user.role, "scan.run") %}<p><a class="btn" href="/compliance/scans">Run a compliance scan</a></p>{% endif %}
+  {% if can(user.role, "scan.run") %}<p><a class="btn" href="/compliance/scans">{{ icon("play") }}Run a compliance scan</a></p>{% endif %}
 </section>
 {% if cbars %}
 <section class="chartcard">

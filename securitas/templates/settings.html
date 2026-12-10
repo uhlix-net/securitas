@@ -5,7 +5,7 @@
   <p class="sub">Changes made here are stored in Securitas' database and take effect immediately. A value set here overrides the deployment's (Helm values); anything not set here comes from the deployment. Secrets are encrypted and never shown again.</p>
   <div class="cards">
   {% for key, label, perm, desc in SETTINGS_PAGES %}{% if can(user.role, perm) %}
-    <a class="card" href="/settings/{{ key }}"><h3>{{ label }}</h3><p>{{ desc }}</p></a>
+    <a class="card" href="/settings/{{ key }}"><span class="tile">{{ icon({"users": "users", "authentication": "lock", "credentials": "key", "agent": "server", "certificates": "cert"}.get(key, "settings")) }}</span><span><h3>{{ label }}</h3><p>{{ desc }}</p></span></a>
   {% endif %}{% endfor %}
   </div>
 </section>

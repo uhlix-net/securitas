@@ -27,7 +27,7 @@
       {% else %}<input type="hidden" name="action" value="activate"><button class="btn primary">Make active for {{ b.os_label }}</button>{% endif %}
     </form>
     <form method="post" action="/compliance/benchmarks/{{ b.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="profile">
-      <div class="row"><label for="pf">Profile</label><select id="pf" name="profile">{% for k, lab in profiles.items() %}<option value="{{ k }}"{% if k == b.profile %} selected{% endif %}>{{ lab }}</option>{% endfor %}</select><button class="btn">Save profile</button></div>
+      <div class="row"><label for="pf">Profile</label><select id="pf" name="profile">{% for k, lab in profiles.items() %}<option value="{{ k }}"{% if k == b.profile %} selected{% endif %}>{{ lab }}</option>{% endfor %}</select><button class="btn">{{ icon("save") }}Save profile</button></div>
     </form>
   </div>
   <p class="hint">The profile decides which rules are checked: a rule is in a Level 1 profile when it is tagged Level 1 for {{ "member servers or domain controllers" if b.platform == "windows" else "servers or workstations" }}; Level 2 adds the Level 2 rules.{% if b.platform == "windows" %} With a "by each host's role" profile, each host is checked with the domain controller or member server rules, from the role it reports when it is checked.{% endif %} Rules switched on or off below override the profile{% if b.platform == "windows" %} (the "Checked" column below shows the member server view){% endif %}.</p>
@@ -46,10 +46,10 @@
   {% if editable %}
   <form method="post" action="/compliance/benchmarks/{{ b.id }}/audit" enctype="multipart/form-data">
     <input type="hidden" name="csrf" value="{{ sess.csrf }}">
-    <div class="row"><div><label for="af">{{ "Replace with" if audit else "Upload" }} the audit zip</label><input id="af" type="file" name="file" accept=".zip" required></div><div><button class="btn primary">Upload</button></div></div>
+    <div class="row"><div><label for="af">{{ "Replace with" if audit else "Upload" }} the audit zip</label><input id="af" type="file" name="file" accept=".zip" required></div><div><button class="btn primary">{{ icon("upload") }}Upload</button></div></div>
     <p class="hint">On GitHub: open the audit repository, pick the branch <span class="mono">benchmark_v{{ (b.benchmark_version or "x").lstrip("v") }}</span> or a commit, then Code → Download ZIP.</p>
   </form>
-  {% if audit %}<form method="post" action="/compliance/benchmarks/{{ b.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="audit_remove"><div class="row"><label class="inline"><input type="checkbox" required> Confirm</label><button class="btn small danger">Remove the audit content</button></div></form>{% endif %}
+  {% if audit %}<form method="post" action="/compliance/benchmarks/{{ b.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="audit_remove"><div class="row"><label class="inline"><input type="checkbox" required> Confirm</label><button class="btn small danger">{{ icon("trash") }}Remove the audit content</button></div></form>{% endif %}
   {% endif %}
   {% if audit %}
   <p class="hint">Every automated check runs: where the audit content would run only one of two alternatives (firewalld or nftables, journald or rsyslog), Securitas runs both, and the one a host does not use fails; accept it with an exception.</p>
@@ -68,7 +68,7 @@
     </tr>
     {% endfor %}
     </tbody></table></div>
-  {% if editable and asettings %}<p><button class="btn">Save settings</button></p>{% endif %}
+  {% if editable and asettings %}<p><button class="btn">{{ icon("save") }}Save settings</button></p>{% endif %}
   </form>
   {% endif %}
 </section>
@@ -102,7 +102,7 @@
     </tr>
     {% endfor %}
     </tbody></table></div>
-  {% if editable %}<div class="row"><button class="btn primary">Save rules</button><span class="hint">Only the {{ shown|length }} rules shown are changed.</span></div>{% endif %}
+  {% if editable %}<div class="row"><button class="btn primary">{{ icon("save") }}Save rules</button><span class="hint">Only the {{ shown|length }} rules shown are changed.</span></div>{% endif %}
   </form>
   {% if editable and c.overrides %}
   <form method="post" action="/compliance/benchmarks/{{ b.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="reset"><input type="hidden" name="query" value="{{ query }}">
@@ -115,7 +115,7 @@
   <h2>Remove this benchmark</h2>
   <p class="sub">Removes <span class="mono">{{ b.key }}</span>, its {{ c.total }} rules, the rule choices made here and the stored zip. This cannot be undone; upload the zip again to get it back (with the profile and rule choices reset).{% if b.active %} It is the active benchmark for {{ b.os_label }}: after removal that operating system has none until another one is made active.{% endif %}</p>
   <form method="post" action="/compliance/benchmarks/{{ b.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="delete">
-    <div class="row"><label class="inline"><input type="checkbox" name="confirm" required> Yes, remove {{ b.key }}</label><button class="btn danger">Remove benchmark</button></div></form>
+    <div class="row"><label class="inline"><input type="checkbox" name="confirm" required> Yes, remove {{ b.key }}</label><button class="btn danger">{{ icon("trash") }}Remove benchmark</button></div></form>
 </section>
 {% endif %}
 {% endblock %}
