@@ -10,6 +10,8 @@ Alpine Linux hosts in the Linux platform.
   *compliance over time* averages, and its CVEs stayed in the earlier points of *CVEs over time* and, until the next
   scan, in the current report. Removing a target now deletes its compliance checks and takes it out of every stored
   scan result. Targets removed earlier are cleaned up once, at the first start of this version.
+- Removing a target also deletes its **server exceptions**, so a host added again under the same name does not
+  inherit them. Baseline exceptions are kept.
 
 ### New
 

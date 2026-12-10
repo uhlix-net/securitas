@@ -1,12 +1,12 @@
-"""Remove a target's statistics when the target is removed: its compliance checks, and its share of every stored
-vulnerability result (so the history graphs, past reports and the current report no longer count it).
+"""Remove a target's data when the target is removed: its compliance checks, its server exceptions, and its share of
+every stored vulnerability result (so the history graphs, past reports and the current report no longer count it).
 """
 import logging
 
 from sqlalchemy import delete, select
 
 from . import report
-from .db import ComplianceResult, PlatformResult, ResultStats, Target, get_setting, set_setting
+from .db import ComplianceException, ComplianceResult, PlatformResult, ResultStats, Target, get_setting, set_setting
 
 log = logging.getLogger("securitas.purge")
 HOST_PLATFORMS = ("linux", "windows")        # platforms whose systems are targets
@@ -74,19 +74,23 @@ def _strip_result(s, r, hosts):
 
 
 def purge_hosts(s, platform, hosts):
-    """Delete everything counted for these hosts of a platform. Returns (compliance checks, vulnerability results)."""
+    """Delete everything kept for these hosts of a platform. Baseline exceptions apply to every host and stay.
+    Returns (compliance checks, vulnerability results, server exceptions)."""
     hosts = set(hosts)
     if platform not in HOST_PLATFORMS or not hosts:
-        return 0, 0
+        return 0, 0, 0
     checks = s.execute(delete(ComplianceResult).where(ComplianceResult.platform == platform,
                                                       ComplianceResult.host.in_(hosts))).rowcount
+    exceptions = s.execute(delete(ComplianceException).where(ComplianceException.platform == platform,
+                                                             ComplianceException.scope == "server",
+                                                             ComplianceException.host.in_(hosts))).rowcount
     changed = 0
     for rid in s.scalars(select(PlatformResult.id).where(PlatformResult.platform == platform)).all():
         r = s.get(PlatformResult, rid)
         if _strip_result(s, r, hosts):
             changed += 1
             s.flush()
-    return checks, changed
+    return checks, changed, exceptions
 
 
 def orphans(s):
@@ -111,7 +115,8 @@ def purge_orphans(db):
         # no targets at all would mean "everything is an orphan": leave the data alone
         if s.scalar(select(Target.id).limit(1)) is not None:
             for platform, hosts in orphans(s).items():
-                checks, results = purge_hosts(s, platform, hosts)
+                checks, results, exceptions = purge_hosts(s, platform, hosts)
                 log.info("removed statistics of %s targets that no longer exist (%s): %d compliance checks, "
-                         "%d scan results updated", platform, ", ".join(sorted(hosts)), checks, results)
+                         "%d scan results updated, %d server exceptions", platform, ", ".join(sorted(hosts)), checks,
+                         results, exceptions)
         set_setting(s, "purged_removed_targets", True)
