@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 (2026-12-10)
+
+Kubernetes compliance, Alpine Linux hosts, and a new look.
 
 ### New
 
@@ -10,30 +12,6 @@
   (which find nothing to inspect on k3s) show as not checked and are left out of the score. Needs Trivy Operator with
   `configAuditScannerEnabled`, `rbacAssessmentScannerEnabled` and `reportRecordFailedChecksOnly: "false"`. The chart
   adds read access to those reports and to nodes.
-
-A new look for the web UI.
-
-### Changed
-
-- **New look.** A left sidebar with icons replaces the top menu, every page has the same header and tabs, and cards,
-  tables, buttons, form fields and status badges share one style in light and dark. The dashboard figures are icon
-  tiles, and the sign-in page is redesigned. Icons are inline SVG: still no scripts or outside requests. PDF exports
-  keep their layout.
-
-## 0.6.1 release candidates
-
-Alpine Linux hosts in the Linux platform.
-
-### Fixed
-
-- **Removing a target only changes what comes after.** Before, a removed host's last compliance score stayed in the
-  *compliance over time* averages for good. It now drops out from the day it is removed; earlier points, past reports
-  and stored results keep it. (0.6.1-rc.4 and rc.5 deleted that history; this version no longer does.)
-- Removing a target also deletes its **server exceptions**, so a host added again under the same name does not
-  inherit them. Baseline exceptions are kept.
-
-### New
-
 - **Alpine Linux** targets (for example Kubernetes nodes) are scanned with the Linux platform, over the same SSH
   account and key. The scan prints the release and `apk list --installed`; Securitas compares every installed
   package (by source package) with **Alpine's security database (secdb)** for the host's release and lists the CVEs
@@ -58,9 +36,21 @@ Alpine Linux hosts in the Linux platform.
 
 ### Changed
 
+- **New look.** A left sidebar with icons replaces the top menu, every page has the same header and tabs, and cards,
+  tables, buttons, form fields and status badges share one style in light and dark. The dashboard figures are icon
+  tiles, and the sign-in page is redesigned. Icons are inline SVG: still no scripts or outside requests. PDF exports
+  keep their layout.
 - The Linux scan script is plain POSIX `sh` (run with `sh -c` instead of `bash -c`), so hosts without bash work.
 - Helm values: `config.alpineSecdbUrl`, `config.alpineReleasesUrl`, `config.nvdUrl`, `config.nvdBudget`,
   `config.nvdApiKeySecret`.
+
+### Fixed
+
+- **Removing a target only changes what comes after.** Before, a removed host's last compliance score stayed in the
+  *compliance over time* averages for good. It now drops out from the day it is removed; earlier points, past reports
+  and stored results keep it. (0.6.1-rc.4 and rc.5 deleted that history; this version no longer does.)
+- Removing a target also deletes its **server exceptions**, so a host added again under the same name does not
+  inherit them. Baseline exceptions are kept.
 
 ### Notes
 

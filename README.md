@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/release-0.6.0.png" alt="Securitas: Vulnerabilities and Compliance for Kubernetes, Linux and Windows" width="100%">
+  <img src="docs/release-0.6.1.png" alt="Securitas: Vulnerabilities and Compliance for Kubernetes, Linux and Windows" width="100%">
 </p>
 
 # Securitas
@@ -39,7 +39,7 @@ serves the results as web pages with an **Export to PDF** button.
   WinRM password), targets, schedules, users and vulnerability sources on the Settings pages. Changes
   apply immediately; secrets are encrypted in the database and never shown again. Anything not set
   there comes from the Helm values, so a plain Helm install still works unchanged.
-- **Home page and two sections.** *Home* sums up vulnerabilities and compliance with charts. The top menu then
+- **Home page and two sections.** *Home* sums up vulnerabilities and compliance with charts. The sidebar then
   has *Vulnerabilities* (summary, report, scans, schedules, sources) and *Compliance* (summary, report, scans,
   schedules, benchmarks), then *Targets*, *Audit log*, *Settings* and *About*.
 - **Transparent sources.** The Sources page (Vulnerabilities → Sources) explains every data source (CISA KEV, EPSS, Trivy, dnf
@@ -56,6 +56,9 @@ serves the results as web pages with an **Export to PDF** button.
 - **Benchmark packages from the official CIS document.** `tools/cis_package.py` reads the CIS benchmark PDF and
   packages every recommendation (ID, title, Automated/Manual, profiles) with the checks that test it, so results
   follow the official benchmark.
+- **Kubernetes compliance checks.** The cluster is checked against the CIS Kubernetes Benchmark using Trivy
+  Operator's configuration and RBAC reports. A control passes only when something was checked and nothing failed;
+  manual controls and node checks are shown as not checked.
 - **Linux compliance checks.** Compliance scans check each Linux host against its active benchmark with Goss and
   the benchmark's Ansible-Lockdown audit content, through the **Securitas agent** (an RPM: one root-owned wrapper
   the scan account may run with sudo, nothing else). Securitas copies the audit content at scan time, so every
@@ -218,7 +221,7 @@ curl -fsS --cacert /path/ca.pem https://securitas.example.com/agent/install.sh |
 **Or by hand / with Ansible**, using the RPM from Securitas or from the [GitHub release](https://github.com/uhlix-net/securitas/releases):
 
 ```bash
-dnf install https://github.com/uhlix-net/securitas/releases/download/v0.6.0/securitas-agent-0.6.0-1.x86_64.rpm
+dnf install https://github.com/uhlix-net/securitas/releases/download/v0.6.1/securitas-agent-0.6.1-1.x86_64.rpm
 securitas-agent-setup --user svc-securitas --key 'ssh-ed25519 AAAA... securitas' --from 10.0.0.11,10.0.0.12
 ```
 
