@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from securitas import auth, feeds, purge, render, report, scan_linux, scan_windows  # noqa: E402
 from securitas.config import Config, LdapConfig, OidcConfig  # noqa: E402
-from securitas.db import ComplianceResult, ComplianceScan, PlatformResult, ResultStats, Scan, Setting, Target, func, select  # noqa: E402
+from securitas.db import ComplianceException, ComplianceResult, ComplianceScan, PlatformResult, ResultStats, Scan, Setting, Target, func, select  # noqa: E402
 
 
 def pri(sec):
@@ -883,10 +883,16 @@ class RemovedTargets(unittest.TestCase):
         self._checks()
         self.assertEqual(len(self.jobs.current_model()["platforms"][0]["cves"]), 2)      # fills the cache
         self.assertEqual(self.jobs.compliance_history("day")["series"][0]["values"][-1], 50)
+        with self.db.Session() as s, s.begin():
+            for rule, scope, host in (("1.1", "server", self.A), ("1.2", "server", self.B), ("1.3", "baseline", "")):
+                s.add(ComplianceException(platform="windows", benchmark="Windows-2022-CIS", rule_id=rule, scope=scope,
+                                          host=host, reason="x"))
         login(self.c, "admin", ADMIN_PW)
         self.c.post("/targets/%d" % self._id(self.A), data={"csrf": csrf(self.c), "action": "delete", "confirm": "on"})
         self.assertIsNone(self._id(self.A))
         self._assert_only_b()
+        with self.db.Session() as s:
+            self.assertEqual(sorted(s.scalars(select(ComplianceException.rule_id)).all()), ["1.2", "1.3"])
 
     def test_removed_earlier(self):
         self._scan()
