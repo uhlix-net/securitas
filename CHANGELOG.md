@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### New
+
+- **Kubernetes compliance.** The cluster is checked against the CIS Kubernetes Benchmark (1.23) using Trivy
+  Operator's configuration audit and RBAC reports, with scores, history, schedules and exceptions like the other
+  platforms. A control passes only when something was checked and nothing failed; manual controls and node checks
+  (which find nothing to inspect on k3s) show as not checked and are left out of the score. Needs Trivy Operator with
+  `configAuditScannerEnabled`, `rbacAssessmentScannerEnabled` and `reportRecordFailedChecksOnly: "false"`. The chart
+  adds read access to those reports and to nodes.
+
 A new look for the web UI.
 
 ### Changed

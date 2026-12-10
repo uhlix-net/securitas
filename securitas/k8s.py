@@ -1,4 +1,5 @@
-"""Kubernetes API calls: read Trivy Operator VulnerabilityReports (list only), and read / replace the ingress TLS
+"""Kubernetes API calls: read Trivy Operator's reports (vulnerability, and for compliance the configuration and
+RBAC ones) and the node versions, all read-only, and read / replace the ingress TLS
 Secrets named in SECURITAS_TLS_SECRETS (Settings > Certificates; the chart's Role allows only get and patch on
 exactly those Secrets)."""
 import base64
@@ -118,3 +119,60 @@ def put_tls_secret(cfg, name, cert_pem, key_pem):
     """Replace tls.crt and tls.key of a managed TLS Secret (the ingress controller picks it up by itself)."""
     _secret_call(cfg, name, "PATCH", {"data": {"tls.crt": base64.b64encode(cert_pem).decode(),
                                                "tls.key": base64.b64encode(key_pem).decode()}})
+
+
+def _read(cfg, path, what):
+    """GET one API path as JSON."""
+    base, ctx, token = _api(cfg)
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    try:
+        with _opener(ctx).open(urllib.request.Request(base + path, headers=headers), timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise RuntimeError("%s not found: is Trivy Operator installed?" % what) from None
+        if e.code in (401, 403):
+            raise RuntimeError("not allowed to read %s (HTTP %d): check the RBAC rules" % (what, e.code)) from None
+        raise
+
+
+def _list(cfg, path, what):
+    items, cont = [], ""
+    while True:
+        doc = _read(cfg, path + "?limit=100" + ("&continue=" + urllib.parse.quote(cont) if cont else ""), what)
+        items += doc.get("items", [])
+        cont = (doc.get("metadata") or {}).get("continue") or ""
+        if not cont:
+            return items
+
+
+def compliance_controls(cfg, name):
+    """The controls of a Trivy Operator compliance benchmark (its spec; any report in it is ignored)."""
+    doc = _read(cfg, f"/apis/{GROUP}/{VERSION}/clustercompliancereports/{urllib.parse.quote(name)}",
+                "the compliance benchmark " + name)
+    return ((doc.get("spec") or {}).get("compliance") or {}).get("controls") or []
+
+
+def config_reports(cfg):
+    """Trivy Operator's configuration audit and RBAC assessment reports, namespaced and cluster-wide."""
+    items = []
+    for kind in ("configauditreports", "rbacassessmentreports"):
+        for path in [f"/apis/{GROUP}/{VERSION}/namespaces/{urllib.parse.quote(ns)}/{kind}" for ns in cfg.namespaces] \
+                or [f"/apis/{GROUP}/{VERSION}/{kind}"]:
+            items += _list(cfg, path, kind)
+    for kind in ("clusterconfigauditreports", "clusterrbacassessmentreports"):
+        items += _list(cfg, f"/apis/{GROUP}/{VERSION}/{kind}", kind)
+    return items
+
+
+def node_versions(cfg):
+    """The kubelet version of every node, e.g. ['v1.33.13+k3s2', ...]."""
+    return [((n.get("status") or {}).get("nodeInfo") or {}).get("kubeletVersion", "")
+            for n in _list(cfg, "/api/v1/nodes", "nodes")]
+
+
+def available(cfg):
+    """True when there is a Kubernetes API to ask (in a cluster, or SECURITAS_API_URL)."""
+    return bool(cfg.api_url or (os.environ.get("KUBERNETES_SERVICE_HOST") and not cfg.reports_file))

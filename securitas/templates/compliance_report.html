@@ -38,5 +38,26 @@
 <section id="kubernetes">
   <h2>Kubernetes</h2>
   <p class="sub">{{ checker.kubernetes }}</p>
+  {% set list = systems.get("kubernetes", []) %}
+  {% if list %}
+  <div class="scroll"><table>
+    <thead><tr><th>Cluster</th><th>Version</th><th>Benchmark</th><th class="n">Controls</th><th class="n">Passed</th><th class="n">Accepted</th><th class="n">Failed</th><th class="n">Not checked</th><th class="n">Score</th><th>Last check</th></tr></thead>
+    <tbody>
+    {% for x in list %}{% set r = x.result %}
+    <tr>
+      <td>{% if r %}<a href="/compliance/scans/{{ r.scan_id }}/hosts/{{ r.id }}">{{ x.host }}</a>{% else %}{{ x.host }}{% endif %}</td>
+      <td class="small">{{ r.os if r else "" }}</td>
+      <td class="small mono">{{ x.builtin }}</td>
+      <td class="n">{% if r %}{{ r.counts.checked }}{% endif %}</td>
+      <td class="n">{% if r %}{{ r.counts.pass }}{% endif %}</td>
+      <td class="n{% if r and r.counts.get('accepted') %} acc{% endif %}">{% if r %}{{ r.counts.get("accepted", 0) }}{% endif %}</td>
+      <td class="n{% if r and r.counts.fail %} hot{% endif %}">{% if r %}{{ r.counts.fail }}{% endif %}</td>
+      <td class="n">{% if r %}{{ r.counts.notest }}{% endif %}</td>
+      <td class="n">{% if r and r.counts.score is not none %}<strong>{{ r.counts.score }}%</strong>{% endif %}</td>
+      <td class="small">{% if r %}<a href="/compliance/scans/{{ r.scan_id }}/hosts/{{ r.id }}">Checked {{ fmt(r.scanned_at) }}</a>{% else %}<span class="badge b-off">Not checked</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% endif %}
 </section>
 {% endblock %}

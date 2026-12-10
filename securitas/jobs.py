@@ -8,7 +8,7 @@ import zoneinfo
 from croniter import croniter
 from sqlalchemy import delete, select, update
 
-from . import feeds, k8s, purge, report, scan_linux, scan_windows
+from . import feeds, k8s, purge, report, scan_k8s, scan_linux, scan_windows
 from .config import PLATFORMS
 from .db import (AuditEvent, Benchmark, ComplianceException, ComplianceResult, ComplianceScan, ComplianceSchedule, PlatformResult, ResultStats, Scan,
                  Schedule, Target, utcnow)
@@ -73,6 +73,8 @@ class Jobs:
                                      "windows": self._scan_windows}
         # compliance checkers per platform: (targets, say) -> {host: result | Exception}
         self.compliance_scanners = {"linux": self._comp_linux, "windows": self._comp_windows}
+        if k8s.available(cfg):
+            self.compliance_scanners["kubernetes"] = self._comp_kubernetes
         self.comp_wake = threading.Event()
         self.wake = threading.Event()
         self.stop = threading.Event()
@@ -328,6 +330,11 @@ class Jobs:
             out.setdefault(t.platform, []).append({
                 "id": t.id, "host": t.host, "label": t.label, "host_key": t.host_key, "os": os_name, "os_key": key,
                 "bench": b, "rules_list": rules, "rules_by_kind": by_kind, "rules": len(rules)})
+        if "kubernetes" in self.compliance_scanners:
+            # the cluster itself: no target to add, and its benchmark comes with Trivy Operator (nothing to upload)
+            out["kubernetes"] = [{"id": None, "host": self.cfg.cluster_name or "cluster", "label": "Kubernetes cluster",
+                                  "host_key": "", "os": "Kubernetes", "os_key": "", "bench": None,
+                                  "builtin": scan_k8s.KEY, "rules_list": [], "rules_by_kind": {}, "rules": 0}]
         return out, active
 
     def latest_compliance(self, s, platform):
@@ -361,8 +368,9 @@ class Jobs:
             if only:
                 plan = {p: [x for x in lst if x["host"] in only] for p, lst in plan.items()}
             snap = {p: [{**x, "bench_id": x["bench"].id if x["bench"] else None,
-                         "key": x["bench"].key if x["bench"] else "",
-                         "bench_name": compliance.display_name(x["bench"], self.cfg.timezone) if x["bench"] else "",
+                         "key": x["bench"].key if x["bench"] else x.get("builtin", ""),
+                         "bench_name": compliance.display_name(x["bench"], self.cfg.timezone) if x["bench"]
+                         else scan_k8s.NAME if x.get("builtin") else "",
                          "profile": x["bench"].profile if x["bench"] else "",
                          "system_type": "workstation" if x["bench"] and x["bench"].profile.endswith("workstation") else "server",
                          "bench": None, "rules": x["rules_list"]} for x in plan.get(p, [])] for p in platforms}
@@ -453,6 +461,9 @@ class Jobs:
                 s.execute(update(ComplianceScan).where(ComplianceScan.id == cid).values(log="\n".join(lines)))
         except Exception:
             log.exception("saving compliance scan log")
+
+    def _comp_kubernetes(self, targets, say):
+        return scan_k8s.scan(self.cfg, targets, say)
 
     def _comp_linux(self, targets, say):
         from . import scan_compliance
