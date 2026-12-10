@@ -8,7 +8,7 @@
     <tr><th>Signed in with</th><td>{{ {"local": "Local account", "ldap": "LDAP", "oidc": "Single sign-on"}[user.source] }}</td></tr>
     <tr><th>Role</th><td><span class="badge b-role">{{ ROLE_LABEL[user.role] }}</span></td></tr>
     {% if user.groups %}<tr><th>Groups</th><td class="small">{% for g in user.groups %}{{ g.split(",")[0].replace("CN=", "") }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endif %}
-    <tr><th>Theme</th><td>{{ {"system": "Follows your system setting", "light": "Light", "dark": "Dark"}[theme] }} <span class="muted">(change it at the top of any page)</span></td></tr>
+    <tr><th>Theme</th><td>{{ {"system": "Follows your system setting", "light": "Light", "dark": "Dark"}[theme] }} <span class="muted">(change it at the bottom of the sidebar)</span></td></tr>
   </tbody></table></div>
 </section>
 {% if user.source == "local" and not managed %}

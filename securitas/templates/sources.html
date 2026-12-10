@@ -31,7 +31,7 @@
         {% if e.source == "ui" %}<label class="inline"><input type="checkbox" name="revert_epss_min"> Use the deployment's value ({{ '%.2f'|format(e.deployment) }})</label>{% endif %}</div>
       {% else %} Currently <strong>{{ '%.2f'|format(e.value) }}</strong>.{% endif %}</td></tr>
   </tbody></table></div>
-  {% if editable %}<p><button class="btn primary">Save sources</button></p>{% endif %}
+  {% if editable %}<p><button class="btn primary">{{ icon("save") }}Save sources</button></p>{% endif %}
   </form>
 </section>
 {% for p in PLATFORMS %}{% set t = tools[p] %}

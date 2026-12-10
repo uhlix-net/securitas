@@ -8,7 +8,7 @@
   <form method="post" action="/compliance/benchmarks" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ sess.csrf }}">
     <div class="row">
       <div><label for="bf">Benchmark zip</label><input id="bf" type="file" name="file" accept=".zip,application/zip" required></div>
-      <div><button class="btn primary">Upload and import</button></div>
+      <div><button class="btn primary">{{ icon("upload") }}Upload and import</button></div>
     </div>
     <p class="hint">A Securitas benchmark package, for example <span class="mono">RHEL9-CIS-2.0.0.zip</span>, or the zip GitHub offers for a release of an Ansible-Lockdown CIS role (one folder named <span class="mono">&lt;name&gt;-&lt;version&gt;</span>). Up to {{ max_mb }} MB. Nothing in it is run when it is uploaded.</p>
   </form>
@@ -47,7 +47,7 @@
       <td class="small">{{ fmt(b.uploaded_at) }}<br><span class="muted">by {{ b.uploaded_by or "unknown" }}</span></td>
       <td>{% if b.active %}<span class="badge b-done">Active</span>{% else %}<span class="badge b-off">Inactive</span>{% endif %}</td>
       {% if editable %}<td><form method="post" action="/compliance/benchmarks/{{ b.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="delete">
-        <div class="row"><label class="inline"><input type="checkbox" name="confirm" required aria-label="Confirm removing {{ b.key }}"> Confirm</label><button class="btn small danger">Remove</button></div></form></td>{% endif %}
+        <div class="row"><label class="inline"><input type="checkbox" name="confirm" required aria-label="Confirm removing {{ b.key }}"> Confirm</label><button class="btn small danger">{{ icon("trash") }}Remove</button></div></form></td>{% endif %}
     </tr>
     {% endfor %}
     </tbody></table></div>

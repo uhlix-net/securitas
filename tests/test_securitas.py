@@ -529,6 +529,11 @@ def login(c, user, pw):
     return c.post("/login", data={"username": user, "password": pw, "pre": pre, "next": "/"}, follow_redirects=False)
 
 
+def no_icons(html):
+    """The page without its inline SVG icons, for matching link texts."""
+    return re.sub(r'<svg class="ico.*?</svg>', "", html)
+
+
 def csrf(c, path="/account"):
     return re.search(r'name="csrf" value="([^"]+)"', c.get(path).text).group(1)
 
@@ -1514,7 +1519,7 @@ class Menus(unittest.TestCase):
         login(self.c, "admin", ADMIN_PW)
 
     def test_top_and_sub_menus(self):
-        page = self.c.get("/report").text
+        page = no_icons(self.c.get("/report").text)
         self.assertIn('<a href="/">Home</a>', page)
         self.assertLess(page.index('>Home</a>'), page.index('>Vulnerabilities</a>'))        # Home left of Vulnerabilities
         self.assertIn('<a href="/vulnerabilities" class="on">Vulnerabilities</a>', page)
@@ -1523,21 +1528,30 @@ class Menus(unittest.TestCase):
         self.assertIn('<a href="/report" class="on">Report</a>', page)
         for href in ("/scans", "/vulnerabilities/sources"):
             self.assertIn('href="%s"' % href, page)
-        page = self.c.get("/compliance/scans").text
+        page = no_icons(self.c.get("/compliance/scans").text)
         self.assertIn('<a href="/compliance" class="on">Compliance</a>', page)
         self.assertIn('<a href="/compliance/scans" class="on">Scans</a>', page)
         self.assertIn('<a href="/compliance">Summary</a>', page)             # the Summary tab is not on for /compliance/scans
         self.assertIn('<a href="/compliance/report">Report</a>', page)
         self.assertIn('<a href="/compliance/schedules">Schedules</a>', page)
-        page = self.c.get("/vulnerabilities").text
+        page = no_icons(self.c.get("/vulnerabilities").text)
         self.assertIn('<a href="/vulnerabilities" class="on">Summary</a>', page)
         self.assertIn('<a href="/vulnerabilities/schedules">Schedules</a>', page)
         self.assertIn('<a href="/targets">Targets</a>', page)                # top level for admins
         self.assertIn('<a href="/audit">Audit log</a>', page)
-        self.assertIn('<a href="/targets" class="on">Targets</a>', self.c.get("/targets").text)
+        self.assertIn('<a href="/targets" class="on">Targets</a>', no_icons(self.c.get("/targets").text))
         self.assertNotIn('class="subnav"', self.c.get("/audit").text)
         self.assertIn('href="/compliance/benchmarks"', self.c.get("/compliance/scans").text)
         self.assertNotIn('aria-label="Vulnerabilities"', self.c.get("/account").text)
+
+    def test_icons_are_inline(self):
+        """The pages stay free of scripts and outside requests (see the Content-Security-Policy)."""
+        for p in ("/", "/targets", "/settings", "/vulnerabilities/schedules"):
+            page = self.c.get(p).text
+            self.assertIn('<svg class="ico', page, p)
+            self.assertNotIn("<script", page, p)
+            self.assertNotIn("<img", page, p)
+            self.assertNotIn("@import", page, p)
 
     def test_old_addresses_redirect(self):
         for old, new in (("/settings/sources", "/vulnerabilities/sources"), ("/settings/compliance", "/compliance/benchmarks"),
@@ -1808,7 +1822,7 @@ class ComplianceScans(unittest.TestCase):
         self.assertIn("Compliance over time", self.c.get("/compliance").text)
         self.assertIn('id="pie-cr-linux"', home)
         self.assertIn("50.0%", home)
-        about = self.c.get("/about").text
+        about = no_icons(self.c.get("/about").text)
         self.assertIn("About Securitas", about)
         self.assertIn('<a href="/about" class="on">About</a>', about)
         self.assertIn("Apache License 2.0", about)

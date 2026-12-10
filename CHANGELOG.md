@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+A new look for the web UI.
+
+### Changed
+
+- **New look.** A left sidebar with icons replaces the top menu, every page has the same header and tabs, and cards,
+  tables, buttons, form fields and status badges share one style in light and dark. The dashboard figures are icon
+  tiles, and the sign-in page is redesigned. Icons are inline SVG: still no scripts or outside requests. PDF exports
+  keep their layout.
+
+## 0.6.1 release candidates
+
 Alpine Linux hosts in the Linux platform.
 
 ### Fixed

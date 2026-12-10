@@ -22,7 +22,7 @@ securitas-agent-setup --user {{ scan_user }} --key '{{ pubkey or "<Securitas pub
   <h2>Allowed source addresses</h2>
   <p class="sub">The installer limits Securitas's key to these addresses (<span class="mono">from=</span> in authorized_keys): the addresses Securitas's scans come from, such as your Kubernetes nodes. Empty: any address. Changing this affects hosts installed afterwards; re-run the installer on existing hosts to update them.</p>
   <form method="post" action="/settings/agent"><input type="hidden" name="csrf" value="{{ sess.csrf }}">
-    <div class="row"><div style="flex:1"><label for="al">Addresses or networks, comma-separated</label><input id="al" type="text" name="allowed" value="{{ allowed }}" placeholder="192.168.11.42,192.168.11.43,192.168.11.44" style="width:100%"></div><div><button class="btn">Save</button></div></div>
+    <div class="row"><div style="flex:1"><label for="al">Addresses or networks, comma-separated</label><input id="al" type="text" name="allowed" value="{{ allowed }}" placeholder="192.168.11.42,192.168.11.43,192.168.11.44" style="width:100%"></div><div><button class="btn">{{ icon("save") }}Save</button></div></div>
   </form>
 </section>
 {% endblock %}

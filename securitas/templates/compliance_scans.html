@@ -12,7 +12,7 @@
       <label class="inline"><input type="checkbox" name="platform" value="{{ p }}"{% if usable %} checked{% else %} disabled{% endif %}>
         {{ PLATFORM_LABEL[p] }}{% if not has_checker[p] %} <span class="muted">(no checker yet)</span>{% else %} <span class="muted">({{ matched.get(p, 0) }} of {{ ntargets.get(p, 0) }} target{{ "" if ntargets.get(p) == 1 else "s" }} matched to a benchmark)</span>{% endif %}</label>
     {% endfor %}
-      <button class="btn primary">Run compliance scan</button>
+      <button class="btn primary">{{ icon("play") }}Run compliance scan</button>
     </div>
     {% set any_hosts = pickable.values()|map("length")|sum %}
     {% if any_hosts %}
