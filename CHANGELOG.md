@@ -4,6 +4,13 @@
 
 Alpine Linux hosts in the Linux platform.
 
+### Fixed
+
+- **Removing a target now removes its statistics.** Before, a removed host's last compliance score stayed in the
+  *compliance over time* averages, and its CVEs stayed in the earlier points of *CVEs over time* and, until the next
+  scan, in the current report. Removing a target now deletes its compliance checks and takes it out of every stored
+  scan result. Targets removed earlier are cleaned up once, at the first start of this version.
+
 ### New
 
 - **Alpine Linux** targets (for example Kubernetes nodes) are scanned with the Linux platform, over the same SSH

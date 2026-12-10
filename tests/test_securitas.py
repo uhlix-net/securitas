@@ -13,9 +13,9 @@ import warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from securitas import auth, feeds, render, report, scan_linux, scan_windows  # noqa: E402
+from securitas import auth, feeds, purge, render, report, scan_linux, scan_windows  # noqa: E402
 from securitas.config import Config, LdapConfig, OidcConfig  # noqa: E402
-from securitas.db import PlatformResult, ResultStats, Scan, func, select  # noqa: E402
+from securitas.db import ComplianceResult, ComplianceScan, PlatformResult, ResultStats, Scan, Setting, Target, func, select  # noqa: E402
 
 
 def pri(sec):
@@ -819,6 +819,103 @@ class Web(unittest.TestCase):
             self.assertEqual(sorted(p for x in s.query(Scan).all() for p in x.platforms), ["kubernetes", "linux", "windows"])
             self.assertTrue(all(x.trigger == "schedule" for x in s.query(Scan).all()))
             self.assertTrue(all(sc.next_run > utcnow() for sc in s.query(Schedule).all()))
+
+
+class RemovedTargets(unittest.TestCase):
+    """Removing a target removes its statistics."""
+    A, B = "a.example.com", "b.example.com"
+
+    def setUp(self):
+        self.app, self.db, self.jobs, self.cfg = make_app()
+        self.c = client(self.app)
+        self.during = None
+
+        def scan(say):
+            hosts = [t["host"] for t in self.jobs._targets("windows")]
+            if self.during:
+                self.during()
+            cves = {self.A: ["CVE-2099-0001", "CVE-2099-0002"], self.B: ["CVE-2099-0002"]}
+            findings = {}
+            for h in hosts:
+                for c in cves[h]:
+                    findings.setdefault(c, {"cve": c, "title": c, "severity": "Critical", "systems": []})["systems"].append(h)
+            return {"id": "windows", "title": "Windows",
+                    "totals": {"Servers scanned": len(hosts), "Distinct CVEs": len(findings),
+                               "Critical (worst server)": max(len(cves[h]) for h in hosts)},
+                    "systems": [{"name": h, "critical": len(cves[h]), "status": "Open", "_cves": cves[h]} for h in hosts],
+                    "findings": list(findings.values()), "warnings": [], "failed": 0}
+        self.jobs.scanners["windows"] = scan
+        with self.db.Session() as s, s.begin():
+            s.add_all([Target(platform="windows", host=self.A), Target(platform="windows", host=self.B)])
+
+    def _scan(self):
+        with self.db.Session() as s, s.begin():
+            self.jobs.enqueue(s, ["windows"], "manual", "admin")
+        self.jobs.run_scan(self.jobs._claim())
+
+    def _checks(self):
+        with self.db.Session() as s, s.begin():
+            cs = ComplianceScan(platforms=["windows"], trigger="manual", status="done")
+            s.add(cs)
+            s.flush()
+            for h, score in ((self.A, 80), (self.B, 20)):
+                s.add(ComplianceResult(scan_id=cs.id, platform="windows", host=h, status="done", counts={"score": score}))
+
+    def _id(self, host):
+        with self.db.Session() as s:
+            return s.scalar(select(Target.id).where(Target.host == host))
+
+    def _assert_only_b(self):
+        with self.db.Session() as s:
+            for r in s.scalars(select(PlatformResult)).all():
+                self.assertNotIn(self.A, json.dumps([r.raw, r.report]))
+                self.assertEqual(r.raw["totals"], {"Servers scanned": 1, "Distinct CVEs": 1, "Critical (worst server)": 1})
+            self.assertEqual([x.total for x in s.scalars(select(ResultStats)).all()],
+                             [1] * s.scalar(select(func.count(PlatformResult.id))))
+            self.assertEqual(s.scalars(select(ComplianceResult.host)).all(), [self.B])
+        model = self.jobs.current_model()
+        self.assertEqual([r["cve"] for r in model["platforms"][0]["cves"]], ["CVE-2099-0002"])
+        self.assertEqual(self.jobs.compliance_history("day")["series"][0]["values"][-1], 20)
+
+    def test_remove(self):
+        self._scan()
+        self._scan()
+        self._checks()
+        self.assertEqual(len(self.jobs.current_model()["platforms"][0]["cves"]), 2)      # fills the cache
+        self.assertEqual(self.jobs.compliance_history("day")["series"][0]["values"][-1], 50)
+        login(self.c, "admin", ADMIN_PW)
+        self.c.post("/targets/%d" % self._id(self.A), data={"csrf": csrf(self.c), "action": "delete", "confirm": "on"})
+        self.assertIsNone(self._id(self.A))
+        self._assert_only_b()
+
+    def test_removed_earlier(self):
+        self._scan()
+        self._checks()
+        with self.db.Session() as s, s.begin():
+            s.delete(s.get(Target, self._id(self.A)))             # as older versions did
+            s.delete(s.get(Setting, "purged_removed_targets"))
+        purge.purge_orphans(self.db)
+        self.jobs.clear_cache()
+        self._assert_only_b()
+
+    def test_only_target_of_a_result(self):
+        self._scan()
+        with self.db.Session() as s, s.begin():
+            purge.purge_hosts(s, "windows", [self.A, self.B])
+        with self.db.Session() as s:
+            self.assertEqual(s.scalar(select(func.count(PlatformResult.id))), 0)
+            self.assertEqual(s.scalar(select(func.count(ResultStats.result_id))), 0)
+
+    def test_removed_during_a_scan(self):
+        def remove():
+            with self.db.Session() as s, s.begin():
+                s.delete(s.get(Target, self._id(self.A)))
+        self.during = remove
+        self._scan()
+        with self.db.Session() as s:
+            r = s.scalar(select(PlatformResult))
+            self.assertNotIn(self.A, json.dumps([r.raw, r.report]))
+            self.assertEqual(s.get(ResultStats, r.id).total, 1)
 
 
 class Ldap(unittest.TestCase):

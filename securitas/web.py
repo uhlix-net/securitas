@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import String, cast, delete, func, select
 
-from . import __version__, auth, charts, compliance, render, report, scan_linux, scan_windows, schedule_ui, sources
+from . import __version__, auth, charts, compliance, purge, render, report, scan_linux, scan_windows, schedule_ui, sources
 from .config import PLATFORMS
 from .settings import FIELDS, SettingsError
 from .db import (AuditEvent, Benchmark, BenchmarkFile, BenchmarkRule, ComplianceException, ComplianceResult, ComplianceScan, ComplianceSchedule, LoginState, PlatformResult, ResultStats, RoleMapping,
@@ -779,11 +779,15 @@ def create_app(cfg, db, jobs):
             elif action == "delete":
                 if form.get("confirm") != "on":
                     return go("/targets", err="csrf")
-                a.audit(s, request, "target.deleted", "%s %s" % (t.platform, t.host))
+                checks, results = purge.purge_hosts(s, t.platform, [t.host])
+                a.audit(s, request, "target.deleted", "%s %s (removed %d compliance checks; updated %d scan results)"
+                        % (t.platform, t.host, checks, results))
                 s.delete(t)
                 msg = "deleted"
             else:
                 raise HTTPException(400, "Unknown action.")
+        if msg == "deleted":
+            jobs.clear_cache()
         return go("/targets", ok=msg)
 
     # ------------------------------------------------------------ admin: users
