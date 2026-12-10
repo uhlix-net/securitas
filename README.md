@@ -112,7 +112,16 @@ under **Compliance**. Each user sees only the pages their role allows.
 
 ## Install
 
-Requirements: Kubernetes 1.25 or later and Helm 3. Trivy Operator must be installed for the Kubernetes report.
+Requirements: Kubernetes 1.25 or later and Helm 3. Trivy Operator must be installed for the Kubernetes report. For Kubernetes compliance (CIS), also set these Trivy Operator chart values:
+
+```yaml
+operator:
+  configAuditScannerEnabled: true
+  rbacAssessmentScannerEnabled: true
+trivyOperator:
+  reportRecordFailedChecksOnly: "false"   # a string: the chart drops a boolean false
+```
+
 
 ```bash
 helm repo add securitas https://uhlix-net.github.io/securitas

@@ -912,6 +912,68 @@ class RemovedTargets(unittest.TestCase):
             self.assertEqual(s.get(ResultStats, r.id).total, 1)
 
 
+class KubernetesCompliance(unittest.TestCase):
+    CONTROLS = [{"id": "5.1", "name": "fails somewhere", "checks": [{"id": "AVD-KSV-1"}]},
+                {"id": "5.2", "name": "passes", "checks": [{"id": "AVD-KSV-2"}]},
+                {"id": "5.3", "name": "nothing tested", "checks": [{"id": "AVD-KSV-3"}]},
+                {"id": "1.1", "name": "node check", "checks": [{"id": "AVD-KCV-1"}]},
+                {"id": "3.1", "name": "manual"}]
+
+    @staticmethod
+    def rep(name, *checks):
+        return {"metadata": {"name": name, "namespace": "apps"},
+                "report": {"checks": [{"checkID": i, "success": ok, "messages": ["bad " + name]} for i, ok in checks]}}
+
+    def reports(self):
+        return [self.rep("a", ("AVD-KSV-1", False), ("AVD-KSV-2", True)),
+                self.rep("b", ("AVD-KSV-1", True), ("AVD-KSV-2", True), ("AVD-KCV-1", True), ("", True))]
+
+    def test_evaluate(self):
+        from securitas import scan_k8s
+        rules, n = scan_k8s.evaluate(self.CONTROLS, self.reports(), k3s=True)
+        self.assertEqual([r["status"] for r in rules], ["fail", "pass", "notest", "notest", "notest"])
+        self.assertEqual((n["pass"], n["fail"], n["notest"], n["checked"], n["score"]), (1, 1, 3, 5, 50.0))
+        self.assertEqual(rules[0]["tests"][0]["title"], "apps/a")
+        self.assertIn("k3s", rules[3]["tests"][0]["title"])
+
+    def test_scan_and_pages(self):
+        from securitas import k8s, scan_k8s
+        from unittest import mock
+        app, db, jobs, cfg = make_app()
+        jobs.compliance_scanners["kubernetes"] = jobs._comp_kubernetes
+        c = client(app)
+        login(c, "admin", ADMIN_PW)
+        with mock.patch.object(k8s, "compliance_controls", return_value=self.CONTROLS), \
+                mock.patch.object(k8s, "config_reports", return_value=self.reports()), \
+                mock.patch.object(k8s, "node_versions", return_value=["v1.33.1+k3s1"]):
+            r = c.post("/compliance/scans", data={"csrf": csrf(c), "platform": "kubernetes"}, follow_redirects=False)
+            self.assertEqual(r.headers["location"], "/compliance/scans/1?ok=queued")
+            jobs.run_compliance(jobs._claim_compliance())
+        with db.Session() as s:
+            res = s.scalar(select(ComplianceResult))
+            self.assertEqual((res.platform, res.status, res.counts["score"], res.benchmark_key),
+                             ("kubernetes", "done", 50.0, scan_k8s.KEY))
+            rid = res.id
+        page = c.get("/compliance/scans/1/hosts/%d" % rid).text
+        self.assertIn("fails somewhere", page)
+        self.assertNotIn("since removed", page)
+        for p in ("/compliance", "/compliance/report", "/?tab=compliance"):
+            self.assertIn("50.0%", c.get(p).text, p)
+        # a failed control can be accepted, and the next scan counts it
+        c.post("/compliance/scans/1/hosts/%d/exception" % rid,
+               data={"csrf": csrf(c), "rule": "5.1", "scope": "baseline", "reason": "needed"})
+        with db.Session() as s:
+            self.assertEqual(s.scalar(select(ComplianceException.benchmark)), "CIS-Kubernetes")
+
+    def test_no_reports(self):
+        from securitas import k8s, scan_k8s
+        from unittest import mock
+        with mock.patch.object(k8s, "compliance_controls", return_value=self.CONTROLS), \
+                mock.patch.object(k8s, "config_reports", return_value=[]):
+            with self.assertRaisesRegex(RuntimeError, "no configuration or RBAC reports"):
+                scan_k8s.scan(None, [{"host": "x"}], lambda m: None)
+
+
 class Ldap(unittest.TestCase):
     """LDAP sign-in against ldap3's in-memory mock server."""
 
@@ -1782,7 +1844,7 @@ class ComplianceScans(unittest.TestCase):
         self.assertTrue(r.headers["location"].startswith("/compliance/scans/"))           # other targets ignored
         self.assertEqual(self.c.get("/compliance/targets/9999").status_code, 404)
         bench = self.c.get("/compliance/benchmarks").text
-        self.assertIn("Trivy k8s-cis", bench)                                         # Kubernetes listed with the others
+        self.assertIn("CIS-Kubernetes-1.23", bench)                                   # Kubernetes listed with the others
         self.assertEqual(bench.count("<th>Rules checked</th>"), 2)                    # Linux and Kubernetes tables
         hist = self.c.get("/compliance/scans").text
         self.assertIn("1 of 3", hist)

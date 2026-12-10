@@ -1529,11 +1529,15 @@ def create_app(cfg, db, jobs):
                    "content. Ansible installs both on each host, writable by administrators only, with a scheduled task "
                    "that runs the audit as SYSTEM; the scan account may only start that task and read its result. "
                    "Domain controllers get the domain controller rules, member servers the member server rules.",
-        "kubernetes": "The cluster is not checked yet: results will come from Trivy Operator's CIS report (k8s-cis), "
-                      "which needs compliance reports turned on in the operator.",
+        "kubernetes": "The cluster is checked against the CIS Kubernetes Benchmark using Trivy Operator's configuration "
+                      "and RBAC reports. A control passes only when something was checked and nothing failed. Node "
+                      "checks (control plane, etcd, kubelet) and manual controls show as not checked and are left out "
+                      "of the score." if "kubernetes" in jobs.compliance_scanners else
+                      "The cluster is not checked: Securitas is not running in a Kubernetes cluster.",
     }
     from . import scan_compliance
-    a.env.globals.update(CSTATUS_LABEL=scan_compliance.STATUS_LABEL)
+    a.env.globals.update(CSTATUS_LABEL=scan_compliance.STATUS_LABEL,
+                         k8s_checked=lambda: "kubernetes" in jobs.compliance_scanners)
 
     def compliance_systems(s):
         """Enabled targets matched to active benchmarks, each with its newest compliance result."""
@@ -1544,12 +1548,16 @@ def create_app(cfg, db, jobs):
                 x["result"] = latest.get(x["host"])
         return plan, active
 
+    def bench_key(x):
+        """The key of the benchmark a system is checked against: an uploaded one, or the built-in Kubernetes one."""
+        return x["bench"].key if x["bench"] else x.get("builtin", "")
+
     def platform_row(p, lst):
         res = [x["result"] for x in lst if x.get("result")]
         scores = [r.counts.get("score") for r in res if r.counts.get("score") is not None]
-        return {"id": p, "title": PLATFORM_LABEL[p], "systems": len(lst) if p != "kubernetes" else None,
-                "matched": sum(1 for x in lst if x["bench"]), "checked": len(res),
-                "benchmarks": sorted({x["bench"].key for x in lst if x["bench"]}),
+        return {"id": p, "title": PLATFORM_LABEL[p], "systems": len(lst) if p != "kubernetes" or lst else None,
+                "matched": sum(1 for x in lst if bench_key(x)), "checked": len(res),
+                "benchmarks": sorted({bench_key(x) for x in lst if bench_key(x)}),
                 "passed": sum(r.counts.get("pass", 0) for r in res), "failed": sum(r.counts.get("fail", 0) for r in res),
                 "accepted": sum(r.counts.get("accepted", 0) for r in res),
                 "score": round(sum(scores) / len(scores), 1) if scores else None,
@@ -1663,8 +1671,8 @@ def create_app(cfg, db, jobs):
         with db.Session() as s:
             systems, _ = jobs.compliance_plan(s)
             ntargets = {p: len(v) for p, v in systems.items()}
-            matched = {p: sum(1 for x in v if x["bench"]) for p, v in systems.items()}
-            pickable = {p: [{"host": x["host"], "label": x["label"], "key": x["bench"].key} for x in v if x["bench"]]
+            matched = {p: sum(1 for x in v if bench_key(x)) for p, v in systems.items()}
+            pickable = {p: [{"host": x["host"], "label": x["label"], "key": bench_key(x)} for x in v if bench_key(x)]
                         for p, v in systems.items()}
             total = s.scalar(select(func.count(ComplianceScan.id)))
             rows = s.scalars(select(ComplianceScan).order_by(ComplianceScan.id.desc()).offset((page - 1) * 50).limit(50)).all()
@@ -1696,7 +1704,7 @@ def create_app(cfg, db, jobs):
             plan, _ = jobs.compliance_plan(s)
             if picked:
                 # only the hosts ticked: their platforms follow from the hosts; the platform boxes are ignored
-                hosts = {x["host"]: p for p, lst in plan.items() for x in lst if x["host"] in picked and x["bench"]}
+                hosts = {x["host"]: p for p, lst in plan.items() for x in lst if x["host"] in picked and bench_key(x)}
                 plats = [p for p in PLATFORMS if p in hosts.values() and p in jobs.compliance_scanners]
             else:
                 hosts = {}
@@ -1864,7 +1872,7 @@ def create_app(cfg, db, jobs):
         systems, _ = compliance_systems(s)
         rows = [platform_row(p, systems.get(p, [])) for p in ("linux", "windows", "kubernetes")]
         pies, bars = [], []
-        for p in ("linux", "windows"):
+        for p in ("linux", "windows", "kubernetes"):
             res = [x["result"] for x in systems.get(p, []) if x.get("result")]
             if not res:
                 continue

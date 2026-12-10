@@ -23,7 +23,7 @@
       <td class="date">{% if r.last %}{{ fmt(r.last) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
       <td class="n">{% if r.systems is none %}<span class="muted">cluster</span>{% else %}{{ r.systems }}{% endif %}</td>
       <td class="n">{% if r.systems is not none %}{{ r.checked }}{% endif %}</td>
-      <td class="small mono">{% if r.systems is none %}<span class="muted">Trivy k8s-cis</span>{% elif r.benchmarks %}{{ r.benchmarks|join(", ") }}{% else %}<span class="muted">none</span>{% endif %}</td>
+      <td class="small mono">{% if r.systems is none %}<span class="muted">CIS-Kubernetes-1.23</span>{% elif r.benchmarks %}{{ r.benchmarks|join(", ") }}{% else %}<span class="muted">none</span>{% endif %}</td>
       <td class="n">{% if r.checked %}{{ "{:,}".format(r.passed) }}{% endif %}</td>
       <td class="n{% if r.accepted %} acc{% endif %}">{% if r.checked %}{{ "{:,}".format(r.accepted) }}{% endif %}</td>
       <td class="n{% if r.failed %} hot{% endif %}">{% if r.checked %}{{ "{:,}".format(r.failed) }}{% endif %}</td>

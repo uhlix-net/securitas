@@ -10,7 +10,7 @@
     {% for p in PLATFORMS %}
       {% set usable = has_checker[p] and matched.get(p, 0) %}
       <label class="inline"><input type="checkbox" name="platform" value="{{ p }}"{% if usable %} checked{% else %} disabled{% endif %}>
-        {{ PLATFORM_LABEL[p] }}{% if not has_checker[p] %} <span class="muted">(no checker yet)</span>{% else %} <span class="muted">({{ matched.get(p, 0) }} of {{ ntargets.get(p, 0) }} target{{ "" if ntargets.get(p) == 1 else "s" }} matched to a benchmark)</span>{% endif %}</label>
+        {{ PLATFORM_LABEL[p] }}{% if not has_checker[p] %} <span class="muted">(no checker yet)</span>{% elif p == "kubernetes" %} <span class="muted">(the cluster, CIS Kubernetes Benchmark)</span>{% else %} <span class="muted">({{ matched.get(p, 0) }} of {{ ntargets.get(p, 0) }} target{{ "" if ntargets.get(p) == 1 else "s" }} matched to a benchmark)</span>{% endif %}</label>
     {% endfor %}
       <button class="btn primary">{{ icon("play") }}Run compliance scan</button>
     </div>
