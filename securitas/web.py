@@ -779,10 +779,9 @@ def create_app(cfg, db, jobs):
             elif action == "delete":
                 if form.get("confirm") != "on":
                     return go("/targets", err="csrf")
-                checks, results, exceptions = purge.purge_hosts(s, t.platform, [t.host])
+                exceptions = purge.delete_exceptions(s, t.platform, t.host)
                 a.audit(s, request, "target.deleted",
-                        "%s %s (removed %d compliance checks and %d server exceptions; updated %d scan results)"
-                        % (t.platform, t.host, checks, exceptions, results))
+                        "%s %s (removed %d server exceptions; history kept)" % (t.platform, t.host, exceptions))
                 s.delete(t)
                 msg = "deleted"
             else:

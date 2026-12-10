@@ -1,15 +1,10 @@
-"""Remove a target's data when the target is removed: its compliance checks, its server exceptions, and its share of
-every stored vulnerability result (so the history graphs, past reports and the current report no longer count it).
+"""What removing a target changes. Only the future: compliance checks and scan results already stored are kept, so
+past reports and history graphs still show what was found at the time.
 """
-import logging
+from sqlalchemy import delete
 
-from sqlalchemy import delete, select
+from .db import ComplianceException
 
-from . import report
-from .db import ComplianceException, ComplianceResult, PlatformResult, ResultStats, Target, get_setting, set_setting
-
-log = logging.getLogger("securitas.purge")
-HOST_PLATFORMS = ("linux", "windows")        # platforms whose systems are targets
 NOT_SCANNED = ("Scan failed", "Not compared")
 
 
@@ -48,75 +43,9 @@ def strip_hosts(section, hosts, rows_key):
     return out
 
 
-def _strip_result(s, r, hosts):
-    """Take the hosts out of one stored result. A result that covered only them is deleted. True if changed."""
-    systems = (r.raw or {}).get("systems") or []
-    if not any(x.get("name") in hosts for x in systems):
-        return False
-    if all(x.get("name") in hosts for x in systems):
-        s.delete(r)                       # its ResultStats row goes with it (ON DELETE CASCADE)
-        return True
-    stats = s.get(ResultStats, r.id)
-    raw = strip_hosts(r.raw, hosts, "findings")
-    rep = strip_hosts(r.report, hosts, "cves") if r.report else r.report
-    if r.status in ("partial", "failed") and r.raw.get("failed"):
-        if not raw.get("failed"):
-            r.status, r.error = "done", ""
-        else:
-            r.status = "partial" if raw["failed"] < len(raw["systems"]) else "failed"
-            r.error = "; ".join(raw["warnings"])[:2000]
-    r.raw, r.report = raw, rep
-    if stats is not None:
-        stats.status = r.status
-        for k, v in report.result_stats(raw, rep).items():
-            setattr(stats, k, v)
-    return True
-
-
-def purge_hosts(s, platform, hosts):
-    """Delete everything kept for these hosts of a platform. Baseline exceptions apply to every host and stay.
-    Returns (compliance checks, vulnerability results, server exceptions)."""
-    hosts = set(hosts)
-    if platform not in HOST_PLATFORMS or not hosts:
-        return 0, 0, 0
-    checks = s.execute(delete(ComplianceResult).where(ComplianceResult.platform == platform,
-                                                      ComplianceResult.host.in_(hosts))).rowcount
-    exceptions = s.execute(delete(ComplianceException).where(ComplianceException.platform == platform,
-                                                             ComplianceException.scope == "server",
-                                                             ComplianceException.host.in_(hosts))).rowcount
-    changed = 0
-    for rid in s.scalars(select(PlatformResult.id).where(PlatformResult.platform == platform)).all():
-        r = s.get(PlatformResult, rid)
-        if _strip_result(s, r, hosts):
-            changed += 1
-            s.flush()
-    return checks, changed, exceptions
-
-
-def orphans(s):
-    """{platform: hosts with stored statistics but no target} (targets removed before 0.6.1-rc.4)."""
-    out = {}
-    for p in HOST_PLATFORMS:
-        known = set(s.scalars(select(Target.host).where(Target.platform == p)).all())
-        seen = set(s.scalars(select(ComplianceResult.host).where(ComplianceResult.platform == p).distinct()).all())
-        for rid in s.scalars(select(PlatformResult.id).where(PlatformResult.platform == p)).all():
-            raw = s.scalar(select(PlatformResult.raw).where(PlatformResult.id == rid)) or {}
-            seen |= {x.get("name") for x in raw.get("systems") or [] if x.get("name")}
-        if seen - known:
-            out[p] = seen - known
-    return out
-
-
-def purge_orphans(db):
-    """Once, at the first start with this code: remove the statistics of targets removed earlier."""
-    with db.Session() as s, s.begin():
-        if get_setting(s, "purged_removed_targets"):
-            return
-        # no targets at all would mean "everything is an orphan": leave the data alone
-        if s.scalar(select(Target.id).limit(1)) is not None:
-            for platform, hosts in orphans(s).items():
-                checks, results, exceptions = purge_hosts(s, platform, hosts)
-                log.info("removed statistics of %s targets that no longer exist (%s): %d compliance checks, "
-                         "%d scan results updated, %d server exceptions", platform, ", ".join(sorted(hosts)), checks,
-                         results, exceptions)
-        set_setting(s, "purged_removed_targets", True)
+def delete_exceptions(s, platform, host):
+    """Delete a host's server exceptions, so a host added again under the same name does not inherit them.
+    Baseline exceptions apply to every host and stay. Returns how many were deleted."""
+    return s.execute(delete(ComplianceException).where(ComplianceException.platform == platform,
+                                                       ComplianceException.scope == "server",
+                                                       ComplianceException.host == host)).rowcount

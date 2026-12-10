@@ -6,10 +6,9 @@ Alpine Linux hosts in the Linux platform.
 
 ### Fixed
 
-- **Removing a target now removes its statistics.** Before, a removed host's last compliance score stayed in the
-  *compliance over time* averages, and its CVEs stayed in the earlier points of *CVEs over time* and, until the next
-  scan, in the current report. Removing a target now deletes its compliance checks and takes it out of every stored
-  scan result. Targets removed earlier are cleaned up once, at the first start of this version.
+- **Removing a target only changes what comes after.** Before, a removed host's last compliance score stayed in the
+  *compliance over time* averages for good. It now drops out from the day it is removed; earlier points, past reports
+  and stored results keep it. (0.6.1-rc.4 and rc.5 deleted that history; this version no longer does.)
 - Removing a target also deletes its **server exceptions**, so a host added again under the same name does not
   inherit them. Baseline exceptions are kept.
 

@@ -9,13 +9,14 @@ import time
 import unittest
 import urllib.parse
 import warnings
+import datetime
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from securitas import auth, feeds, purge, render, report, scan_linux, scan_windows  # noqa: E402
+from securitas import auth, feeds, render, report, scan_linux, scan_windows  # noqa: E402
 from securitas.config import Config, LdapConfig, OidcConfig  # noqa: E402
-from securitas.db import ComplianceException, ComplianceResult, ComplianceScan, PlatformResult, ResultStats, Scan, Setting, Target, func, select  # noqa: E402
+from securitas.db import ComplianceException, ComplianceResult, ComplianceScan, PlatformResult, ResultStats, Scan, Target, func, select, utcnow  # noqa: E402
 
 
 def pri(sec):
@@ -822,7 +823,7 @@ class Web(unittest.TestCase):
 
 
 class RemovedTargets(unittest.TestCase):
-    """Removing a target removes its statistics."""
+    """Removing a target changes only what comes after."""
     A, B = "a.example.com", "b.example.com"
 
     def setUp(self):
@@ -865,52 +866,34 @@ class RemovedTargets(unittest.TestCase):
         with self.db.Session() as s:
             return s.scalar(select(Target.id).where(Target.host == host))
 
-    def _assert_only_b(self):
+    def _stored(self):
         with self.db.Session() as s:
-            for r in s.scalars(select(PlatformResult)).all():
-                self.assertNotIn(self.A, json.dumps([r.raw, r.report]))
-                self.assertEqual(r.raw["totals"], {"Servers scanned": 1, "Distinct CVEs": 1, "Critical (worst server)": 1})
-            self.assertEqual([x.total for x in s.scalars(select(ResultStats)).all()],
-                             [1] * s.scalar(select(func.count(PlatformResult.id))))
-            self.assertEqual(s.scalars(select(ComplianceResult.host)).all(), [self.B])
-        model = self.jobs.current_model()
-        self.assertEqual([r["cve"] for r in model["platforms"][0]["cves"]], ["CVE-2099-0002"])
-        self.assertEqual(self.jobs.compliance_history("day")["series"][0]["values"][-1], 20)
+            return ([(r.id, r.status, r.raw, r.report) for r in s.scalars(select(PlatformResult).order_by(PlatformResult.id))],
+                    [(x.result_id, x.total) for x in s.scalars(select(ResultStats).order_by(ResultStats.result_id))],
+                    [(c.id, c.host, c.counts) for c in s.scalars(select(ComplianceResult).order_by(ComplianceResult.id))])
 
-    def test_remove(self):
+    def test_remove_keeps_history(self):
         self._scan()
         self._scan()
         self._checks()
-        self.assertEqual(len(self.jobs.current_model()["platforms"][0]["cves"]), 2)      # fills the cache
-        self.assertEqual(self.jobs.compliance_history("day")["series"][0]["values"][-1], 50)
-        with self.db.Session() as s, s.begin():
+        with self.db.Session() as s, s.begin():                  # the checks were made two days ago
+            for c in s.scalars(select(ComplianceResult)).all():
+                c.scanned_at = utcnow() - datetime.timedelta(days=2)
             for rule, scope, host in (("1.1", "server", self.A), ("1.2", "server", self.B), ("1.3", "baseline", "")):
                 s.add(ComplianceException(platform="windows", benchmark="Windows-2022-CIS", rule_id=rule, scope=scope,
                                           host=host, reason="x"))
+        before = self._stored()
         login(self.c, "admin", ADMIN_PW)
         self.c.post("/targets/%d" % self._id(self.A), data={"csrf": csrf(self.c), "action": "delete", "confirm": "on"})
         self.assertIsNone(self._id(self.A))
-        self._assert_only_b()
+        self.assertEqual(self._stored(), before)
+        values = self.jobs.compliance_history("day")["series"][0]["values"]
+        self.assertEqual(values[-3:], [50, 50, 20])             # earlier days keep the host, today drops it
         with self.db.Session() as s:
             self.assertEqual(sorted(s.scalars(select(ComplianceException.rule_id)).all()), ["1.2", "1.3"])
-
-    def test_removed_earlier(self):
-        self._scan()
-        self._checks()
-        with self.db.Session() as s, s.begin():
-            s.delete(s.get(Target, self._id(self.A)))             # as older versions did
-            s.delete(s.get(Setting, "purged_removed_targets"))
-        purge.purge_orphans(self.db)
-        self.jobs.clear_cache()
-        self._assert_only_b()
-
-    def test_only_target_of_a_result(self):
-        self._scan()
-        with self.db.Session() as s, s.begin():
-            purge.purge_hosts(s, "windows", [self.A, self.B])
-        with self.db.Session() as s:
-            self.assertEqual(s.scalar(select(func.count(PlatformResult.id))), 0)
-            self.assertEqual(s.scalar(select(func.count(ResultStats.result_id))), 0)
+        self._scan()                                             # new scans leave it out
+        self.assertEqual(self._stored()[1][-1][1], 1)
+        self.assertEqual(self._stored()[1][:2], before[1])
 
     def test_removed_during_a_scan(self):
         def remove():

@@ -2,7 +2,7 @@
 {% block content %}
 <section>
   <h2>Scan targets</h2>
-  <p class="sub">Linux and Windows hosts to scan. Kubernetes needs no targets: Securitas reads Trivy Operator's reports from its own cluster. Removing a target also deletes its statistics (its compliance checks and its CVEs in the reports and history graphs) and its server exceptions.</p>
+  <p class="sub">Linux and Windows hosts to scan. Kubernetes needs no targets: Securitas reads Trivy Operator's reports from its own cluster. Removing a target stops it being scanned and counted from then on, and deletes its server exceptions. Past results and history graphs keep it.</p>
   {% if not ssh_ready %}<div class="warn"><p>Linux scans need an SSH user and key. Set them in <a href="/settings/credentials">Scan credentials</a> (or <span class="mono">scanning.linux</span> in the Helm values).</p></div>{% endif %}
   {% if not winrm_ready %}<div class="warn"><p>Windows scans need a WinRM account. Set it in <a href="/settings/credentials">Scan credentials</a> (or <span class="mono">scanning.windows</span> in the Helm values).</p></div>{% endif %}
   <form method="post" action="/targets"><input type="hidden" name="csrf" value="{{ sess.csrf }}">

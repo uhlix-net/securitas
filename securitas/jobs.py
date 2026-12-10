@@ -10,7 +10,7 @@ from sqlalchemy import delete, select, update
 
 from . import feeds, k8s, purge, report, scan_linux, scan_windows
 from .config import PLATFORMS
-from .db import (Benchmark, ComplianceException, ComplianceResult, ComplianceScan, ComplianceSchedule, PlatformResult, ResultStats, Scan,
+from .db import (AuditEvent, Benchmark, ComplianceException, ComplianceResult, ComplianceScan, ComplianceSchedule, PlatformResult, ResultStats, Scan,
                  Schedule, Target, utcnow)
 from .settings import Settings
 
@@ -143,7 +143,15 @@ class Jobs:
                                     ComplianceResult.counts)
                              .where(ComplianceResult.status == "done")
                              .order_by(ComplianceResult.scanned_at, ComplianceResult.id)).all()
-        data = [(p, h, at.astimezone(z).date(), (c or {}).get("score")) for p, h, at, c in rows]
+            removed = s.execute(select(AuditEvent.at, AuditEvent.detail)
+                                .where(AuditEvent.action == "target.deleted")).all()
+        events = [(at, p, h, (c or {}).get("score")) for p, h, at, c in rows]
+        for at, detail in removed:                  # detail starts "<platform> <host>"
+            words = (detail or "").split()
+            if len(words) >= 2:
+                events.append((at, words[0], words[1], report.REMOVED))
+        events.sort(key=lambda e: e[0])             # stable: checks keep their order
+        data = [(p, h, at.astimezone(z).date(), score) for at, p, h, score in events]
         return report.compliance_history(data, rng, datetime.datetime.now(z).date(), PLATFORMS)
 
     def start(self):

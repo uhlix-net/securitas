@@ -218,10 +218,13 @@ def history(stats, rng, today, platforms):
     return {"labels": [l for l, _ in pts], "series": series, "range": rng}
 
 
+REMOVED = "removed"          # in place of a score: the host's target was removed that day
+
+
 def compliance_history(rows, rng, today, platforms):
     """rows: [(platform, host, local check date, score)] of successful compliance checks, oldest first.
     Each point is the average score of the platform's hosts, each host's newest check at or before the end of that
-    day, week or month. Returns the same shape as history(); None before a platform's first check."""
+    day, week or month. A REMOVED row takes the host out from that date on; earlier points keep it. Returns the same shape as history(); None before a platform's first check."""
     pts = range_points(rng, today)
     by = collections.defaultdict(list)
     for plat, host, d, score in rows:
@@ -232,7 +235,10 @@ def compliance_history(rows, rng, today, platforms):
         rs, vals, i, cur = by.get(plat, []), [], 0, {}
         for _, end in pts:
             while i < len(rs) and rs[i][0] <= end:
-                cur[rs[i][1]] = rs[i][2]
+                if rs[i][2] == REMOVED:
+                    cur.pop(rs[i][1], None)
+                else:
+                    cur[rs[i][1]] = rs[i][2]
                 i += 1
             vals.append(round(sum(cur.values()) / len(cur), 1) if cur else None)
         if any(v is not None for v in vals):
