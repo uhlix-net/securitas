@@ -62,7 +62,7 @@ def _systems(p, view=None):
     hosts = host_filter(p, view or {})
     systems = p["systems"] if hosts is None else [x for x in p["systems"] if x.get("name") in hosts]
     caption = p["systems_caption"] + ("" if hosts is None else " (%d of %d, filtered by OS)" % (len(systems), len(p["systems"])))
-    head = "".join("<th>%s</th>" % e(c.get("label", c["key"])) for c in cols)
+    head = "".join('<th%s>%s</th>' % (' class="n"' if c.get("type") in ("num", "hot") else "", e(c.get("label", c["key"]))) for c in cols)
     rows = "\n".join("<tr>%s</tr>" % "".join(_cell(s.get(c["key"], ""), c.get("type", "text")) for c in cols) for s in systems)
     if not rows:
         return '<h3>%s</h3><p class="muted">No server matches the OS filter.</p>' % e(caption)
@@ -539,6 +539,15 @@ form{margin:0}
 .btn .ico{width:16px;height:16px}.btn.small .ico{width:14px;height:14px}
 .export{margin-left:auto;display:inline-flex;align-items:center;gap:7px;min-height:36px;background:var(--accent);color:var(--accent-ink);text-decoration:none;font-weight:600;font-size:13.5px;padding:6px 14px;border-radius:8px;white-space:nowrap}
 .export:hover{filter:brightness(1.1)}
+.pdfpop{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:50}
+.pdfbox{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:22px 26px;width:min(420px,90vw);box-shadow:0 12px 40px rgba(0,0,0,.35)}
+.pdfbox h3{margin:0 0 6px;font-size:16px}.pdfbox p{margin:0 0 14px;color:var(--muted);font-size:13.5px}
+.pdfbar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-bottom:16px}
+.pdffill{height:100%;width:0;background:var(--accent);border-radius:5px;transition:width .15s}
+.pdfbar.busy .pdffill{width:35%;animation:pdfslide 1.1s ease-in-out infinite alternate}
+.pdfbar.err .pdffill{background:var(--crit)}
+@keyframes pdfslide{from{margin-left:0}to{margin-left:65%}}
+@media (prefers-reduced-motion:reduce){.pdfbar.busy .pdffill{animation:none;width:100%;opacity:.5}}
 input[type=text],input[type=password],input[type=email],input[type=number],select,textarea{font:inherit;font-size:13.5px;color:var(--ink);background:var(--input);border:1px solid var(--line);border-radius:8px;padding:6px 10px;max-width:100%;min-height:36px}
 input:hover,select:hover,textarea:hover{border-color:var(--muted)}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:.7}

@@ -14,5 +14,6 @@
 <a class="btn" href="/scans">All scans</a><a class="export" style="margin-left:0" href="{{ pdf }}" download="{{ pdf_name }}">{{ icon("download") }}Export to PDF</a></div>
 {{ filters|safe }}
 {{ body|safe }}
+<script src="/pdf-progress.js" defer></script>
 {% endif %}
 {% endblock %}

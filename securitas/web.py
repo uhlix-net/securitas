@@ -1,7 +1,7 @@
 """Web app: sign-in, current report, scan history, running scans, schedules and administration.
 
-All pages need a signed-in user. Pages are rendered on the server and contain no scripts, so the Content
-Security Policy allows none. Every form carries a per-session CSRF token.
+All pages need a signed-in user. Pages are rendered on the server and contain no inline scripts. The Content
+Security Policy allows scripts from this site only (the one file, /pdf-progress.js, for the PDF export popup). Every form carries a per-session CSRF token.
 """
 import collections
 import copy
@@ -29,8 +29,9 @@ from .jobs import STATUS_LABEL, fmt_time, next_run, valid_cron
 
 log = logging.getLogger("securitas.web")
 
-CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'self'; "
-       "frame-ancestors 'none'")
+CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; connect-src 'self'; "
+       "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+PDF_PROGRESS_JS = open(os.path.join(os.path.dirname(__file__), "pdf_progress.js"), encoding="utf-8").read()
 HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
            "Cache-Control": "no-store", "Content-Security-Policy": CSP, "Cross-Origin-Opener-Policy": "same-origin"}
 PLATFORM_LABEL = {"kubernetes": "Kubernetes", "linux": "Linux", "windows": "Windows"}
@@ -1934,6 +1935,10 @@ def create_app(cfg, db, jobs):
             "crange_switch": charts.range_switch(crng, "/", "crange", "chistory", keep={"tab": "compliance"}),
             "chistory": compliance_history_svg(crng),
             "vpies": charts.pies(report.platform_levels(m)), "crows": crows, "ctot": ctot, "cpies": cpies})
+
+    @api.get("/pdf-progress.js")
+    def pdf_progress_js(request: Request, user=Depends(V)):
+        return Response(PDF_PROGRESS_JS, media_type="application/javascript; charset=utf-8", headers=HEADERS)
 
     @api.get("/about")
     def about(request: Request, user=Depends(any_user)):
