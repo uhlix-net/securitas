@@ -14,7 +14,7 @@ import datetime
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from securitas import auth, feeds, render, report, scan_linux, scan_windows  # noqa: E402
+from securitas import auth, charts, feeds, render, report, scan_linux, scan_windows  # noqa: E402
 from securitas.config import Config, LdapConfig, OidcConfig  # noqa: E402
 from securitas.db import ComplianceException, ComplianceResult, CveException, ComplianceScan, PlatformResult, ResultStats, Scan, Target, func, select, utcnow  # noqa: E402
 
@@ -153,7 +153,7 @@ class Severity(unittest.TestCase):
         self.assertIn("2 shown of 4", body)
         self.assertEqual(render.view_query(v), "sev=critical&sev=low")
         v = render.parse_view({"priority": "1"})
-        self.assertEqual(v["levels"], report.LEVEL_KEYS)           # no level given: all of them
+        self.assertEqual(v["levels"], report.FILTER_KEYS)           # no level given: all of them
         self.assertNotIn("CVE-2099-0003", render.report_body(m, v))
         self.assertEqual(render.view_query(render.default_view()), "")
         old, old_pdf = render.PAGE_SIZE, render.PDF_MAX_ROWS
@@ -913,8 +913,10 @@ class RemovedTargets(unittest.TestCase):
 
 
 class CveExceptions(unittest.TestCase):
-    """A CVE accepted on one system (host, or image with its tag): applied when the report is built."""
+    """A CVE accepted on one system (host, or image with its tag), set from the report page: applied when the
+    report is built, so no rescan is needed."""
     IMG = "library/app:1.0"
+    PAGE = "/report/kubernetes"
 
     def setUp(self):
         self.app, self.db, self.jobs, self.cfg = make_app()
@@ -925,77 +927,109 @@ class CveExceptions(unittest.TestCase):
 
     def accept(self, c=None, **d):
         c = c or self.c
-        d = {"platform": "kubernetes", "cve": "CVE-2099-0001", "system": self.IMG, "reason": "Not reachable", **d}
-        return c.post("/vulnerabilities/exceptions", data={"csrf": csrf(c, "/vulnerabilities/exceptions"), **d}, follow_redirects=False)
+        d = {"cve": "CVE-2099-0001", "system": self.IMG, "scope": "server", "reason": "Not reachable", **d}
+        return c.post(self.PAGE + "/exception", data={"csrf": csrf(c, self.PAGE), **d}, follow_redirects=False)
 
-    def cves(self):
-        return [r["cve"] for p in self.jobs.current_model()["platforms"] if p["id"] == "kubernetes" for r in p["cves"]]
+    def row(self, cve="CVE-2099-0001"):
+        k = next(p for p in self.jobs.current_model()["platforms"] if p["id"] == "kubernetes")
+        return next(r for r in k["cves"] if r["cve"] == cve)
 
     def test_apply_partly_and_fully(self):
-        sec = {"cves": [{"cve": "CVE-1", "systems": ["a", "b"]}, {"cve": "CVE-2", "systems": ["a"]}, {"cve": "CVE-3", "systems": ["b"]}]}
+        sec = {"cves": [{"cve": "CVE-1", "systems": ["a", "b"], "priority": True},
+                        {"cve": "CVE-2", "systems": ["a"], "priority": True}, {"cve": "CVE-3", "systems": ["b"]}]}
         exc = {("CVE-1", "a"): {"reason": "r1", "by": "x", "at": ""}, ("CVE-2", "a"): {"reason": "r2", "by": "x", "at": ""}}
         out = report.apply_exceptions(sec, exc)
-        self.assertEqual([(r["cve"], r["systems"]) for r in out["cves"]], [("CVE-1", ["b"]), ("CVE-3", ["b"])])
-        self.assertEqual(out["cves"][0]["accepted"][0]["system"], "a")          # still open on b: stays, a is marked
-        self.assertEqual([r["cve"] for r in out["accepted"]], ["CVE-2"])         # no open system left
+        self.assertEqual([r["cve"] for r in out["cves"]], ["CVE-1", "CVE-3", "CVE-2"])      # fully accepted: last
+        one, three, two = out["cves"]
+        self.assertEqual((one["systems"], one["accepted"][0]["system"], one.get("level")), (["a", "b"], "a", None))
+        self.assertEqual((two["level"], two["priority"], two["status"]), ("accepted", False, "Accepted"))
+        self.assertNotIn("accepted", three)
         self.assertIs(report.apply_exceptions(sec, {}), sec)
+        lv = report.platform_levels({"platforms": [{"id": "x", "title": "X", "cves": [
+            {"severity": "Critical"}, {"severity": "Critical", "level": "accepted"}, {"severity": "Low"}]}]})[0]
+        self.assertEqual((lv["total"], lv["levels"]["critical"], lv["levels"]["accepted"]), (3, 1, 1))
 
-    def test_reason_required_and_open_cve_only(self):
+    def test_dropdown_on_the_report_page_and_validation(self):
+        page = self.c.get(self.PAGE).text
+        self.assertIn('<option value="server">SERVER EXCEPTION</option>', page)
+        self.assertIn('<option value="">No exception</option>', page)
+        self.assertIn('name="system" value="%s"' % self.IMG, page)
         self.assertIn("err=reason", self.accept(reason="  ").headers["location"])
-        self.assertIn("err=nosystem", self.accept(system="").headers["location"])
-        self.assertEqual(self.accept(system="other/image:9").status_code, 400)          # not an image with that CVE
+        self.assertEqual(self.accept(system="other/image:9").status_code, 400)        # not an image with that CVE
         self.assertEqual(self.accept(cve="CVE-2099-9999").status_code, 400)
+        self.assertIn("err=scope", self.accept(scope="baseline").headers["location"])
         with self.db.Session() as s:
             self.assertIsNone(s.scalar(select(CveException.id)))
+        pdf_html = render.pdf_html(self.jobs.current_model(), "letter", None)          # the PDF has no forms
+        self.assertNotIn("SERVER EXCEPTION", pdf_html)
 
-    def test_accept_takes_effect_at_once_and_remove_undoes_it(self):
-        self.assertIn("CVE-2099-0001", self.cves())
+    def test_accept_applies_at_once_and_stays_listed(self):
         before = self.jobs.current_model()
-        self.assertIn("ok=cveaccepted", self.accept().headers["location"])
-        self.assertNotIn("CVE-2099-0001", self.cves())                                   # the cached report is rebuilt
-        k = next(p for p in self.jobs.current_model()["platforms"] if p["id"] == "kubernetes")
-        self.assertEqual([r["cve"] for r in k["accepted"]], ["CVE-2099-0001"])
-        page = self.c.get("/report/kubernetes").text
-        self.assertIn("Accepted CVEs", page)
-        self.assertIn("Not reachable", page)
-        self.assertIn("Not reachable", self.c.get("/vulnerabilities/exceptions").text)
-        with self.db.Session() as s:                                       # stored scan results are not touched
-            r = s.scalar(select(PlatformResult))
-            self.assertIn("CVE-2099-0001", json.dumps(r.raw))
-            self.assertIn("CVE-2099-0001", json.dumps(r.report))
-        self.assertIn("CVE-2099-0001", json.dumps(self.c.get("/scans/1/data.json").json()))
+        self.assertTrue(self.row()["priority"])
+        loc = self.accept().headers["location"]
+        self.assertIn("ok=cveaccepted", loc)
+        self.assertTrue(loc.endswith("#c-CVE-2099-0001"))
+        r = self.row()                                                                  # the cached report is rebuilt
+        self.assertEqual((r["level"], r["priority"], r["status"], r["accepted"][0]["reason"]), ("accepted", False, "Accepted", "Not reachable"))
         self.assertIsNot(self.jobs.current_model(), before)
+        page = self.c.get(self.PAGE).text
+        self.assertIn('class="badge b-accepted"', page)
+        self.assertIn("Not reachable", page)
+        self.assertIn('<option value="server" selected>SERVER EXCEPTION</option>', page)
+        self.assertNotIn("CVE-2099-0001", json.dumps([x["cve"] for x in report.priority_rows(
+            next(p for p in self.jobs.current_model()["platforms"] if p["id"] == "kubernetes"))]))
+        # only that CVE's open systems count; the pie has its Accepted slice and the filter an Accepted box
+        self.assertIn("Accepted", self.c.get("/").text)
+        self.assertIn('value="accepted"', page)
+        pies = charts.pies(report.platform_levels(self.jobs.current_model()))
+        self.assertIn("Accepted: 1 of", pies)
+        self.assertIn("--lv-accepted", self.c.get("/").text)
+        self.assertNotIn("CVE-2099-0001", self.c.get(self.PAGE + "?sev=critical&sev=high&sev=medium&sev=low&sev=unknown").text)
+        self.assertIn("CVE-2099-0001", self.c.get(self.PAGE + "?sev=accepted").text)
+        with self.db.Session() as s:                                       # stored scan results are not touched
+            res = s.scalar(select(PlatformResult))
+            self.assertNotIn("accepted", json.dumps(res.report))
+        self.assertNotIn('class="badge b-accepted"', self.c.get("/scans/1").text)                # a past scan is as reported then
+        self.assertIn("Not reachable", self.c.get("/vulnerabilities/exceptions").text)
+
+    def test_change_and_remove(self):
+        self.accept()
+        self.assertIn("ok=cveaccepted", self.accept(reason="Second look").headers["location"])     # the form updates it
         with self.db.Session() as s:
-            xid = s.scalar(select(CveException.id))
-        self.c.post("/vulnerabilities/exceptions/%d/delete" % xid, data={"csrf": csrf(self.c, "/vulnerabilities/exceptions")})
-        self.assertIn("CVE-2099-0001", self.cves())
+            self.assertEqual(s.scalars(select(CveException.reason)).all(), ["Second look"])
+        self.assertIn("Second look", self.c.get(self.PAGE).text)
+        self.assertIn("ok=cveremoved", self.accept(scope="", reason="").headers["location"])
+        self.assertTrue(self.row()["priority"])
+        self.assertIn("ok=nochange", self.accept(scope="").headers["location"])
         log = self.c.get("/audit").text
         self.assertIn("cve_exception.set", log)
         self.assertIn("cve_exception.remove", log)
-
-    def test_changing_a_reason_means_remove_and_accept_again(self):
         self.accept()
-        self.assertEqual(self.accept(reason="Second look").status_code, 400)       # no longer open: nothing to accept
         with self.db.Session() as s:
             xid = s.scalar(select(CveException.id))
         self.c.post("/vulnerabilities/exceptions/%d/delete" % xid, data={"csrf": csrf(self.c, "/vulnerabilities/exceptions")})
-        self.accept(reason="Second look")
-        with self.db.Session() as s:
-            self.assertEqual(s.scalars(select(CveException.reason)).all(), ["Second look"])
-        self.assertIn("Second look", self.c.get("/report/kubernetes").text)
+        self.assertTrue(self.row()["priority"])
 
-    def test_find_systems_form_and_viewers(self):
-        page = self.c.get("/vulnerabilities/exceptions?platform=kubernetes&cve=cve-2099-0001").text
-        self.assertIn('name="system" value="%s"' % self.IMG, page)
-        self.assertIn("Reason (required)", page)
+    def test_return_keeps_the_filters(self):
+        r = self.c.post(self.PAGE + "/exception", data={
+            "csrf": csrf(self.c, self.PAGE), "cve": "CVE-2099-0001", "system": self.IMG, "scope": "server", "reason": "x",
+            "back": self.PAGE + "?sev=critical&priority=1"}, follow_redirects=False)
+        self.assertTrue(r.headers["location"].startswith(self.PAGE + "?sev=critical&priority=1&ok="))
+        r = self.c.post(self.PAGE + "/exception", data={
+            "csrf": csrf(self.c, self.PAGE), "cve": "CVE-2099-0001", "system": self.IMG, "scope": "", "back": "https://evil.example/"},
+            follow_redirects=False)
+        self.assertTrue(r.headers["location"].startswith(self.PAGE + "?ok="))
+
+    def test_viewers_read_only(self):
         self.c.post("/settings/users", data={"csrf": csrf(self.c), "username": "vic", "password": "a-long-password-1", "role": "viewer"})
         v = client(self.app)
         login(v, "vic", "a-long-password-1")
-        self.assertEqual(self.accept(v).status_code, 403)
+        self.assertNotIn("SERVER EXCEPTION", v.get(self.PAGE).text)
+        self.assertEqual(v.post(self.PAGE + "/exception", data={"csrf": csrf(v), "cve": "CVE-2099-0001", "system": self.IMG,
+                                                                 "scope": "server", "reason": "x"}, follow_redirects=False).status_code, 403)
         self.accept()
         page = v.get("/vulnerabilities/exceptions").text
         self.assertIn("Not reachable", page)
-        self.assertNotIn("Reason (required)", page)
         self.assertNotIn("/delete", page)
         with self.db.Session() as s:
             xid = s.scalar(select(CveException.id))

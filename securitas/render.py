@@ -3,7 +3,7 @@ import html
 import re
 import urllib.parse
 
-from .report import LEVEL_KEYS, LEVELS, is_priority, sev_level
+from .report import FILTER_KEYS as LEVEL_KEYS, FILTER_LEVELS as LEVELS, is_priority, sev_level
 
 e = lambda s: html.escape(str(s), quote=True)
 
@@ -232,6 +232,43 @@ def _pager(p, view, page, pages):
     return '<div class="pager noprint">%s</div>' % "".join(out)
 
 
+def _status(r):
+    if r.get("level") == "accepted":
+        return '<span class="badge b-accepted">Accepted</span>'
+    return e(r["status"])
+
+
+EXC_SCOPE = "SERVER EXCEPTION"
+
+
+def _systems_cell(p, r, view):
+    """The systems a CVE is on. One that has an exception shows Accepted with its reason. On the web page an admin
+    also gets, under Exceptions, a form per system like the compliance rules have: No exception / SERVER EXCEPTION
+    and a reason (view["exc"] = {"csrf", "back"} is set by that page only, so the PDF has no forms)."""
+    acc = {x["system"]: x for x in r.get("accepted", [])}
+    lines = []
+    for x in r["systems"]:
+        a = acc.get(x)
+        lines.append(e(x) + ((' <span class="badge b-accepted" title="%s">Accepted</span> <span class="small">%s%s</span>' % (
+            e(a["reason"]), e(a["reason"]), (" (" + e(a["by"]) + ")") if a.get("by") else "")) if a else ""))
+    out = "<br>".join(lines)
+    exc = (view or {}).get("exc")
+    if not exc:
+        return out
+    forms = []
+    for x in r["systems"]:
+        a = acc.get(x)
+        forms.append(
+            '<form method="post" action="/report/%s/exception" class="excform"><input type="hidden" name="csrf" value="%s">'
+            '<input type="hidden" name="cve" value="%s"><input type="hidden" name="system" value="%s"><input type="hidden" name="back" value="%s">'
+            '<span class="mono small">%s</span> <select name="scope" aria-label="Exception for %s on %s"><option value="">No exception</option>'
+            '<option value="server"%s>%s</option></select> <input type="text" name="reason" maxlength="2000" value="%s" placeholder="Reason" '
+            'aria-label="Reason for the exception to %s on %s"> <button class="btn">Save</button></form>' % (
+                e(p["id"]), e(exc["csrf"]), e(r["cve"]), e(x), e(exc["back"]), e(x), e(r["cve"]), e(x),
+                " selected" if a else "", EXC_SCOPE, e(a["reason"]) if a else "", e(r["cve"]), e(x)))
+    return out + '<details class="excdet noprint"><summary>Exceptions</summary>%s</details>' % "".join(forms)
+
+
 def _cves(p, view=None, paged=False):
     view = view or default_view()
     rows_all = filtered(p, view)
@@ -242,8 +279,7 @@ def _cves(p, view=None, paged=False):
         shown, format(npri, ","), format(nkev, ","))
     if not rows_all:
         if not p["cves"]:
-            return title + ('<p class="muted">No open CVEs: every CVE found on this platform is accepted (below).</p>' if p.get("accepted")
-                            else '<p class="muted">No CVEs were found on this platform.</p>')
+            return title + '<p class="muted">No CVEs were found on this platform.</p>'
         return title + '<p class="muted">No CVE on this platform matches the filter (%s).</p>' % e(view_label(view))
     page, pages = 1, 1
     rows_page = rows_all
@@ -265,33 +301,13 @@ def _cves(p, view=None, paged=False):
             is_priority(r) and not r["kev"]) else ""
         rows.append('<tr%s>%s<td class="mono nowrap">%s%s</td><td>%s</td><td>%s</td><td class="nowrap">%s</td><td class="n">%s</td>'
                     '<td class="mono small aff">%s</td><td class="small">%s</td><td class="small">%s</td><td class="small">%s</td></tr>' % (
-                        ' class="iskev"' if r["kev"] else "",
+                        (' class="iskev"' if r["kev"] else "") + ' id="c-%s"' % e(r["cve"]),
                         '<td class="nowrap">%s</td>' % e(r.get("cluster") or "-") if cl else "", _link(r["cve"]), pri,
                         e(r["title"]) or '<span class="muted">No description</span>', _sev(r["severity"]), _kev(r),
-                        _epss(r["epss"]), "<br>".join(e(s) for s in r["systems"]) + "".join(
-                            '<br><span class="muted" title="Accepted: %s">%s (accepted)</span>' % (e(x["reason"]), e(x["system"]))
-                            for x in r.get("accepted", [])), e(r["component"]), e(r["fix"]), e(r["status"])))
+                        _epss(r["epss"]), _systems_cell(p, r, view), e(r["component"]), e(r["fix"]), _status(r)))
     pager = _pager(p, view, page, pages)
     return title + cut + pager + '<div class="scroll"><table class="cves"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>' % (
         head, "\n".join(rows)) + pager
-
-
-def _accepted(p):
-    """CVEs accepted on a system (Vulnerabilities > Exceptions): not counted above; listed with the reason."""
-    rows = p.get("accepted") or []
-    if not rows:
-        return ""
-    body = []
-    for r in rows:
-        for x in r["accepted"]:
-            body.append('<tr><td class="mono nowrap">%s</td><td>%s</td><td>%s</td><td class="mono small">%s</td><td class="small">%s</td>'
-                        '<td class="small nowrap">%s</td></tr>' % (
-                            _link(r["cve"]), e(r["title"]) or '<span class="muted">No description</span>', _sev(r["severity"]),
-                            e(x["system"]), e(x["reason"]), e(x.get("by", ""))))
-    return ('<h3>Accepted CVEs <span class="count">%d on %d systems &middot; not counted above</span></h3>'
-            '<div class="scroll"><table class="cves"><thead><tr><th>CVE</th><th>Description</th><th>Severity</th><th>%s</th>'
-            '<th>Reason</th><th>Accepted by</th></tr></thead><tbody>%s</tbody></table></div>' % (
-                len(rows), len(body), e(p["affected_label"][:-1] if p["affected_label"].endswith("s") else p["affected_label"]), "\n".join(body)))
 
 
 def _section(p, view=None, paged=False):
@@ -310,7 +326,7 @@ def _section(p, view=None, paged=False):
     return '<section id="%s"><h2>%s%s%s</h2><p class="sub">%s</p>%s%s<div class="stats">%s</div>%s%s</section>' % (
         e(p["id"]), e(p["title"]), badge, scanned, e(p["subtitle"]), fail, warn, totals,
         "" if view and view.get("show") in ("priority", "kev", "critical") else _systems(p, view),
-        "" if view and view.get("show") == "systems" else _cves(p, view, paged) + ("" if view and view.get("show") else _accepted(p)))
+        "" if view and view.get("show") == "systems" else _cves(p, view, paged))
 
 
 STATUS_BADGE = {"done": "OK", "failed": "Scan failed", "partial": "Partial scan", "off": "Turned off"}
@@ -446,7 +462,7 @@ td.aff{min-width:170px}
 tr.iskev td{background:var(--kevrow)}
 .sev{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}
 .sev-critical{color:var(--crit);background:var(--crit-bg)}.sev-important,.sev-high{color:var(--imp);background:var(--imp-bg)}
-.sev-moderate,.sev-medium{color:var(--mod);background:var(--mod-bg)}.sev-low,.sev-unknown,.sev-none{color:var(--low);background:var(--low-bg)}
+.sev-accepted{color:var(--ink);background:var(--card);border:1px solid var(--line)}.sev-moderate,.sev-medium{color:var(--mod);background:var(--mod-bg)}.sev-low,.sev-unknown,.sev-none{color:var(--low);background:var(--low-bg)}
 .kev{display:inline-block;background:var(--crit);color:#fff;font-weight:700;font-size:11px;padding:1px 6px;border-radius:3px}
 .ransom{color:var(--crit);font-size:11.5px;font-weight:600}
 .epss-hi{color:var(--crit);font-weight:700}.epss-mid{color:var(--imp);font-weight:600}.epss-lo{color:var(--muted)}
@@ -597,6 +613,7 @@ form.filters .fbtn{margin-left:auto;display:flex;gap:8px;align-self:center}
 .excform{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
 .excform select,.excform input[type=text]{font-size:12.5px;padding:3px 8px;min-height:30px}.excform input[type=text]{flex:1;min-width:180px}
 .excnote{font-size:12.5px;margin-top:4px}
+details.excdet{margin-top:6px}details.excdet summary{cursor:pointer;color:var(--accent);font-size:12.5px}
 .sched h2 .sw-on{font-size:13px;margin-left:14px}.sched-row{margin-top:8px}
 
 /* ---- messages and badges */

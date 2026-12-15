@@ -10,7 +10,7 @@ import html
 import math
 import urllib.parse
 
-from .report import LEVELS, RANGES
+from .report import FILTER_LEVELS, LEVELS, RANGES
 
 e = lambda s: html.escape(str(s), quote=True)
 n = lambda v: format(v, ",")
@@ -168,7 +168,7 @@ def pie_svg(p, keys=None, var="lv", href="/report/", unit="CVEs"):
 def pies(platforms):
     if not platforms:
         return ""
-    return '<div class="pies">%s</div>' % "".join(pie_svg(p) for p in platforms)
+    return '<div class="pies">%s</div>' % "".join(pie_svg(p, keys=FILTER_LEVELS) for p in platforms)
 
 
 # Compliance rule results, in slice order.
@@ -228,10 +228,10 @@ def score_bars(hosts):
 # checks: platforms are categorical slots 1-3; severity is an ordinal ramp (Critical .. Low) plus neutral Unknown.
 TOKENS_LIGHT = ("--cr-pass:#2e8b57;--cr-fail:#b3261e;--cr-accepted:#d9a400;--cr-skip:#9aa3ae;--cr-notest:#c9d3df;"
                 "--pl-kubernetes:#2a78d6;--pl-linux:#eb6834;--pl-windows:#1baf7a;--pl-other:#6250d6;"
-                "--lv-critical:#7a0d16;--lv-high:#b3261e;--lv-medium:#e0561b;--lv-low:#f29a5c;--lv-unknown:#9aa3ae")
+                "--lv-critical:#7a0d16;--lv-high:#b3261e;--lv-medium:#e0561b;--lv-low:#f29a5c;--lv-unknown:#9aa3ae;--lv-accepted:#d9a400")
 TOKENS_DARK = ("--cr-pass:#4fb67c;--cr-fail:#ec7a45;--cr-accepted:#e6c440;--cr-skip:#6b7584;--cr-notest:#465163;"
                "--pl-kubernetes:#3987e5;--pl-linux:#d95926;--pl-windows:#199e70;--pl-other:#9085e9;"
-               "--lv-critical:#f7b38a;--lv-high:#ec7a45;--lv-medium:#d4442a;--lv-low:#9e2a22;--lv-unknown:#6b7584")
+               "--lv-critical:#f7b38a;--lv-high:#ec7a45;--lv-medium:#d4442a;--lv-low:#9e2a22;--lv-unknown:#6b7584;--lv-accepted:#e6c440")
 
 CSS = """
 .chartcard h2{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.chartcard h2 .seg{margin-left:auto}
