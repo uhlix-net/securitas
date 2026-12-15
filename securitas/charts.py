@@ -81,7 +81,7 @@ def history_svg(h, unit="CVEs", what="Distinct CVEs per platform", gid="hist", p
             if i != npts - 1 and npts - 1 - i < every:
                 continue
             out.append('<text class="ax" x="%.1f" y="%d" text-anchor="middle">%s</text>' % (x(i), T + ph + 20, e(lab)))
-    ends = []
+    ends, dots = [], []
     for s in series:
         pts = [(x(i), y(v), v, labels[i]) for i, v in enumerate(s["values"]) if v is not None]
         var = "var(--pl-%s, var(--pl-other))" % e(s["id"])
@@ -90,15 +90,25 @@ def history_svg(h, unit="CVEs", what="Distinct CVEs per platform", gid="hist", p
             area = line + " L%.1f %.1f L%.1f %.1f Z" % (pts[-1][0], T + ph, pts[0][0], T + ph)
             out.append('<path class="area" d="%s" style="fill:%s"/>' % (area, var))
             out.append('<path class="line" d="%s" style="stroke:%s"/>' % (line, var))
-        for px, py, v, lab in pts:
-            out.append('<g class="pt"><circle class="hit" cx="%.1f" cy="%.1f" r="10"/>'
-                       '<circle class="dot" cx="%.1f" cy="%.1f" r="4" style="fill:%s"/>'
-                       '<title>%s, %s: %s%s</title></g>' % (px, py, px, py, var, e(s["title"]), e(lab), fv(v),
-                                                              "" if percent else " " + e(unit)))
+        for px, py, v, lab in pts:     # points are drawn after every line, so no line covers a tooltip
+            text = "%s, %s: %s%s" % (s["title"], lab, fv(v), "" if percent else " " + unit)
+            tw = len(text) * 6.0 + 16
+            tx = min(max(px - tw / 2, 2), W - tw - 2)
+            ty = py - 34 if py - 34 >= 2 else py + 12
+            dots.append('<g class="pt"><circle class="hit" cx="%.1f" cy="%.1f" r="10"/>'
+                        '<circle class="dot" cx="%.1f" cy="%.1f" r="4" style="fill:%s"/>'
+                        '<g class="tip"><rect x="%.1f" y="%.1f" width="%.1f" height="22" rx="5"/>'
+                        '<text x="%.1f" y="%.1f" text-anchor="middle" dy=".32em">%s</text></g></g>' % (
+                            px, py, px, py, var, tx, ty, tw, tx + tw / 2, ty + 11, e(text)))
         ends.append([pts[-1][1], s, pts[-1]])
-    ends.sort(key=lambda t: t[0])              # end labels: keep at least 15px apart
-    for j in range(1, len(ends)):
-        ends[j][0] = max(ends[j][0], ends[j - 1][0] + 15)
+    out += dots
+    # end labels stay inside the plot (the last date label sits under it) and at least 15px apart
+    ends.sort(key=lambda t: t[0])
+    for j in range(len(ends) - 1, -1, -1):
+        below = ends[j + 1][0] - 15 if j + 1 < len(ends) else T + ph
+        ends[j][0] = min(ends[j][0], below)
+    for j in range(len(ends)):
+        ends[j][0] = max(ends[j][0], T + 6 + 15 * j)
     for ly, s, (px, py, v, _) in ends:
         out.append('<text class="end" x="%.1f" y="%.1f" dy=".32em"><tspan class="nm">%s</tspan> %s</text>' % (
             L + pw + 12, ly, e(s["title"]), fv(v)))
@@ -233,6 +243,8 @@ svg.chart.bars{font-size:11px}
 svg.chart .grid{stroke:var(--line);stroke-width:1}svg.chart .ax{fill:var(--muted)}
 svg.chart .area{fill-opacity:.14;stroke:none}svg.chart .line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 svg.chart .dot{stroke:var(--card);stroke-width:2}svg.chart .hit{fill:transparent}svg.chart .pt:hover .dot{r:6}
+svg.chart .tip{display:none;pointer-events:none}svg.chart .pt:hover .tip{display:block}
+svg.chart .tip rect{fill:var(--card);stroke:var(--line);stroke-width:1}svg.chart .tip text{fill:var(--ink);font-weight:600}
 svg.chart .end{fill:var(--ink);font-weight:600}svg.chart .end .nm{fill:var(--muted);font-weight:400}
 .legend{display:flex;gap:16px;flex-wrap:wrap;list-style:none;margin:0 0 8px;padding:0;font-size:13px}
 .legend li{display:flex;align-items:center;gap:6px}

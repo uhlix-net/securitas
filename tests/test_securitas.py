@@ -208,7 +208,7 @@ class History(unittest.TestCase):
         self.assertEqual(h["series"][1]["values"], [None] * 6 + [90.0])
         from securitas import charts
         out = charts.history_svg(h, what="Average compliance score per platform", gid="chist", percent=True)
-        self.assertIn("<title>Linux, Nov 19: 70.0%</title>", out)
+        self.assertIn(">Linux, Nov 19: 70.0%</text>", out)    # the hover tooltip
         self.assertIn('aria-labelledby="chist-t"', out)
         self.assertIn(">100%</text>", out)                                                       # fixed 0-100 axis
 
@@ -218,7 +218,7 @@ class History(unittest.TestCase):
         out = charts.history_svg(h)
         self.assertIn("<svg", out)
         self.assertIn("var(--pl-linux", out)
-        self.assertIn("<title>Linux, b: 7 CVEs</title>", out)
+        self.assertIn(">Linux, b: 7 CVEs</text>", out)
         self.assertIn("Show as a table", out)
         self.assertIn("No history yet", charts.history_svg({"labels": [], "series": [], "range": "day"}))
         pie = charts.pie_svg({"id": "k", "title": "K", "total": 4, "levels": {"critical": 1, "high": 3, "medium": 0, "low": 0, "unknown": 0}})
@@ -558,7 +558,7 @@ class Web(unittest.TestCase):
         self.assertEqual(r.headers["location"], "/")
         r = self.c.get("/")
         self.assertEqual(r.status_code, 200)
-        self.assertIn("script-src", r.headers["content-security-policy"].replace("default-src 'none'", "script-src"))
+        self.assertIn("script-src 'self'", r.headers["content-security-policy"])
         self.assertNotIn("<script", r.text)
         self.assertIn("No scan has finished yet", r.text)
 
@@ -721,7 +721,7 @@ class Web(unittest.TestCase):
         page = self.c.get("/vulnerabilities").text
         self.assertIn('id="history"', page)
         self.assertIn('class="on" aria-current="true" href="/vulnerabilities?range=day#history"', page)   # default: daily
-        self.assertIn("<title>Kubernetes,", page)
+        self.assertIn(">Kubernetes, ", page)
         self.assertIn('id="pie-lv-kubernetes"', page)
         self.assertNotIn("<script", page)
         self.assertIn('aria-current="true" href="/vulnerabilities?range=month#history"', self.c.get("/vulnerabilities?range=month").text)
