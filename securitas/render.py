@@ -242,7 +242,8 @@ def _cves(p, view=None, paged=False):
         shown, format(npri, ","), format(nkev, ","))
     if not rows_all:
         if not p["cves"]:
-            return title + '<p class="muted">No CVEs were found on this platform.</p>'
+            return title + ('<p class="muted">No open CVEs: every CVE found on this platform is accepted (below).</p>' if p.get("accepted")
+                            else '<p class="muted">No CVEs were found on this platform.</p>')
         return title + '<p class="muted">No CVE on this platform matches the filter (%s).</p>' % e(view_label(view))
     page, pages = 1, 1
     rows_page = rows_all
@@ -267,10 +268,30 @@ def _cves(p, view=None, paged=False):
                         ' class="iskev"' if r["kev"] else "",
                         '<td class="nowrap">%s</td>' % e(r.get("cluster") or "-") if cl else "", _link(r["cve"]), pri,
                         e(r["title"]) or '<span class="muted">No description</span>', _sev(r["severity"]), _kev(r),
-                        _epss(r["epss"]), "<br>".join(e(s) for s in r["systems"]), e(r["component"]), e(r["fix"]), e(r["status"])))
+                        _epss(r["epss"]), "<br>".join(e(s) for s in r["systems"]) + "".join(
+                            '<br><span class="muted" title="Accepted: %s">%s (accepted)</span>' % (e(x["reason"]), e(x["system"]))
+                            for x in r.get("accepted", [])), e(r["component"]), e(r["fix"]), e(r["status"])))
     pager = _pager(p, view, page, pages)
     return title + cut + pager + '<div class="scroll"><table class="cves"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>' % (
         head, "\n".join(rows)) + pager
+
+
+def _accepted(p):
+    """CVEs accepted on a system (Vulnerabilities > Exceptions): not counted above; listed with the reason."""
+    rows = p.get("accepted") or []
+    if not rows:
+        return ""
+    body = []
+    for r in rows:
+        for x in r["accepted"]:
+            body.append('<tr><td class="mono nowrap">%s</td><td>%s</td><td>%s</td><td class="mono small">%s</td><td class="small">%s</td>'
+                        '<td class="small nowrap">%s</td></tr>' % (
+                            _link(r["cve"]), e(r["title"]) or '<span class="muted">No description</span>', _sev(r["severity"]),
+                            e(x["system"]), e(x["reason"]), e(x.get("by", ""))))
+    return ('<h3>Accepted CVEs <span class="count">%d on %d systems &middot; not counted above</span></h3>'
+            '<div class="scroll"><table class="cves"><thead><tr><th>CVE</th><th>Description</th><th>Severity</th><th>%s</th>'
+            '<th>Reason</th><th>Accepted by</th></tr></thead><tbody>%s</tbody></table></div>' % (
+                len(rows), len(body), e(p["affected_label"][:-1] if p["affected_label"].endswith("s") else p["affected_label"]), "\n".join(body)))
 
 
 def _section(p, view=None, paged=False):
@@ -289,7 +310,7 @@ def _section(p, view=None, paged=False):
     return '<section id="%s"><h2>%s%s%s</h2><p class="sub">%s</p>%s%s<div class="stats">%s</div>%s%s</section>' % (
         e(p["id"]), e(p["title"]), badge, scanned, e(p["subtitle"]), fail, warn, totals,
         "" if view and view.get("show") in ("priority", "kev", "critical") else _systems(p, view),
-        "" if view and view.get("show") == "systems" else _cves(p, view, paged))
+        "" if view and view.get("show") == "systems" else _cves(p, view, paged) + ("" if view and view.get("show") else _accepted(p)))
 
 
 STATUS_BADGE = {"done": "OK", "failed": "Scan failed", "partial": "Partial scan", "off": "Turned off"}

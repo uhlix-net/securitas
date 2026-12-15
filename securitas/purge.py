@@ -3,7 +3,7 @@ past reports and history graphs still show what was found at the time.
 """
 from sqlalchemy import delete
 
-from .db import ComplianceException
+from .db import ComplianceException, CveException
 
 NOT_SCANNED = ("Scan failed", "Not compared")
 
@@ -46,6 +46,8 @@ def strip_hosts(section, hosts, rows_key):
 def delete_exceptions(s, platform, host):
     """Delete a host's server exceptions, so a host added again under the same name does not inherit them.
     Baseline exceptions apply to every host and stay. Returns how many were deleted."""
-    return s.execute(delete(ComplianceException).where(ComplianceException.platform == platform,
-                                                       ComplianceException.scope == "server",
-                                                       ComplianceException.host == host)).rowcount
+    n = s.execute(delete(ComplianceException).where(ComplianceException.platform == platform,
+                                                    ComplianceException.scope == "server",
+                                                    ComplianceException.host == host)).rowcount
+    # the host's accepted CVEs go too (a CVE exception is always for one system)
+    return n + s.execute(delete(CveException).where(CveException.platform == platform, CveException.system == host)).rowcount

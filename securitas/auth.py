@@ -35,6 +35,7 @@ PERMISSIONS = {
     "sources.edit": "admin",
     "compliance.edit": "admin",    # upload, activate, configure and remove benchmarks (viewers can browse them)
     "compliance.exception": "admin",
+    "vuln.exception": "admin",     # accept a CVE on a system (host or image); viewers can read them
     "tls.manage": "admin",
     "agent.manage": "admin",       # Settings > Agent: install instructions and which addresses may connect         # Settings > Certificates: replace the web site's TLS certificate   # accept a failed rule (baseline or server exception); viewers can read them
 }

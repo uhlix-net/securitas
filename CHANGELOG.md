@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.2 (unreleased)
+
+### New
+
+- **CVE exceptions.** *Vulnerabilities → Exceptions* accepts a CVE on a system, with a required reason: a **host**
+  (Linux, Windows) or an **image with its tag** (Kubernetes, for example `postgres:16.14`), as the report names it.
+  Admins add and remove them (pick the platform and CVE, then the systems); everyone can read them; every change is
+  in the audit log. They apply when the report is built, so they take effect at once, without a rescan: an accepted
+  CVE leaves the open counts, charts, priority and severity filters for that system, and a CVE accepted on every
+  system it was found on is listed under **Accepted CVEs** on the platform's report (and in the PDF) with its reason.
+  Scans still find it; stored scans, scan reports and history graphs are not changed, and the per-system Critical and
+  High figures in the server tables are counted when the scan runs. A new image tag, or a host added again under the
+  same name, starts without exceptions; removing a Linux or Windows target deletes its exceptions.
+
 ## 0.6.1 (2026-12-10)
 
 Kubernetes compliance, Alpine Linux hosts, and a new look.

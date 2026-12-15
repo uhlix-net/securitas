@@ -6,11 +6,11 @@ import time
 import zoneinfo
 
 from croniter import croniter
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
 from . import feeds, k8s, purge, report, scan_k8s, scan_linux, scan_windows
 from .config import PLATFORMS
-from .db import (AuditEvent, Benchmark, ComplianceException, ComplianceResult, ComplianceScan, ComplianceSchedule, PlatformResult, ResultStats, Scan,
+from .db import (AuditEvent, Benchmark, ComplianceException, CveException, ComplianceResult, ComplianceScan, ComplianceSchedule, PlatformResult, ResultStats, Scan,
                  Schedule, Target, utcnow)
 from .settings import Settings
 
@@ -604,15 +604,28 @@ class Jobs:
     def _when(self, r):
         return fmt_time(r.scanned_at, self.cfg.timezone)
 
+    @staticmethod
+    def cve_exceptions(s):
+        """({platform: {(cve, system): {reason, by, at}}}, signature): the accepted CVEs, and a value that changes
+        whenever one is added, changed or removed (it is part of the report cache key)."""
+        out = {}
+        for x in s.scalars(select(CveException)).all():
+            out.setdefault(x.platform, {})[(x.cve, x.system)] = {
+                "reason": x.reason, "by": x.created_by, "at": x.created_at.isoformat() if x.created_at else ""}
+        sig = s.execute(select(func.count(CveException.id), func.max(CveException.id), func.max(CveException.created_at))).one()
+        return out, tuple(str(v) for v in sig)
+
     def current_model(self):
-        """Newest good result of each platform, re-ranked with the current KEV catalog and EPSS scores."""
+        """Newest good result of each platform, re-ranked with the current KEV catalog and EPSS scores,
+        less the CVEs accepted on a system (Vulnerabilities > Exceptions)."""
         rk, src, warnings = self.feeds.ranker()
         eff = self.settings.effective()
         with self.db.Session() as s:
+            exc, exc_sig = self.cve_exceptions(s)
             pairs = [(self._latest(s, p), self._newest(s, p)) for p in PLATFORMS]
             pairs = [(g, n) for g, n in pairs if n is not None]
             key = (tuple((g.id if g else 0, n.id) for g, n in pairs), src["kev"], src["epss"], self.feeds.at,
-                   self.settings.rev)
+                   self.settings.rev, exc_sig)
             with self._cache_lock:
                 if key in self._cache:
                     return self._cache[key]
@@ -624,7 +637,7 @@ class Jobs:
                     if good is None:
                         sec = report.failed_platform(plat, off)
                     else:
-                        sec = report.build_platform(good.raw, rk)
+                        sec = report.apply_exceptions(report.build_platform(good.raw, rk), exc.get(plat))
                         sec["failure"] = off + " The results below are from scan #%d and are no longer updated." % good.scan_id
                         sec["scanned"], sec["scan_id"] = self._when(good), good.scan_id
                     sec["status"], sec["turned_off"] = "off", True
@@ -635,7 +648,7 @@ class Jobs:
                     sec = report.failed_platform(newest.platform, newest.error)
                     sec["failure"] = "The latest scan (#%d, %s) failed: %s" % (newest.scan_id, self._when(newest), sec["failure"])
                 else:
-                    sec = report.build_platform(good.raw, rk)
+                    sec = report.apply_exceptions(report.build_platform(good.raw, rk), exc.get(plat))
                     sec["status"] = good.status
                     if good.status == "partial":
                         sec["failure"] = "Scan #%d was only partly successful: %s" % (good.scan_id, good.error or "some systems failed")
@@ -648,7 +661,7 @@ class Jobs:
                 sections.append(sec)
         if self.cfg.extra_dir:
             for p in report.load_extra(self.cfg.extra_dir, warnings):
-                sec = report.build_platform(report.extra_raw(p), rk)
+                sec = report.apply_exceptions(report.build_platform(report.extra_raw(p), rk), exc.get(str(p["id"])))
                 sec["scanned"] = str(p.get("scan_date", "")) or "imported"
                 sections.append(sec)
         m = report.model(eff, sections, src, warnings)

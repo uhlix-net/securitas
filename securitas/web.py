@@ -23,7 +23,7 @@ from sqlalchemy import String, cast, delete, func, select
 from . import __version__, auth, charts, compliance, icons, purge, render, report, scan_linux, scan_windows, schedule_ui, sources
 from .config import PLATFORMS
 from .settings import FIELDS, SettingsError
-from .db import (AuditEvent, Benchmark, BenchmarkFile, BenchmarkRule, ComplianceException, ComplianceResult, ComplianceScan, ComplianceSchedule, LoginState, PlatformResult, ResultStats, RoleMapping,
+from .db import (AuditEvent, Benchmark, BenchmarkFile, BenchmarkRule, ComplianceException, CveException, ComplianceResult, ComplianceScan, ComplianceSchedule, LoginState, PlatformResult, ResultStats, RoleMapping,
                  Scan, Schedule, Session, Target, User, audit, get_setting, set_setting, utcnow)
 from .jobs import STATUS_LABEL, fmt_time, next_run, valid_cron
 
@@ -44,6 +44,8 @@ MESSAGES = {
     "cert": "Certificate replaced. The ingress serves it within a minute; reload the page to see it.",
     "exception": "Exception saved. The rule shows as Accepted from the next compliance scan.",
     "unexcepted": "Exception removed. The rule shows as Failed again from the next compliance scan.",
+    "cveaccepted": "Accepted. The CVE leaves the open counts on those systems now; it is listed under Accepted CVEs.",
+    "cveremoved": "Exception removed. The CVE counts as open again on that system.",
 }
 ERRORS = {
     "csrf": "The form expired. Please try again.", "noplat": "Pick at least one platform or host.",
@@ -53,7 +55,7 @@ ERRORS = {
     "managed": "This account's password is managed by the deployment (SECURITAS_ADMIN_PASSWORD).",
     "audit": "", "agentfrom": "Enter IP addresses or networks separated by commas (e.g. 192.168.11.42,10.42.0.0/16).",
     "builtin": "The built-in admin account always keeps the Admin role and cannot be disabled.",
-    "reason": "Give a reason for the exception.", "scope": "Pick BASELINE EXCEPTION or SERVER EXCEPTION.",
+    "nosystem": "Pick at least one system.", "reason": "Give a reason for the exception.", "scope": "Pick BASELINE EXCEPTION or SERVER EXCEPTION.",
 }
 
 
@@ -1045,6 +1047,7 @@ def create_app(cfg, db, jobs):
     # old addresses (/, /report, /scans) so bookmarks and PDF links still work.
     a.env.globals["SECTIONS"] = {
         "vulnerabilities": [("/vulnerabilities", "Summary", "view"), ("/report", "Report", "view"), ("/scans", "Scans", "view"),
+                            ("/vulnerabilities/exceptions", "Exceptions", "view"),
                             ("/vulnerabilities/schedules", "Schedules", "schedule.edit"),
                             ("/vulnerabilities/sources", "Sources", "view")],
         "compliance": [("/compliance", "Summary", "view"), ("/compliance/report", "Report", "view"),
@@ -1876,6 +1879,72 @@ def create_app(cfg, db, jobs):
                 x.benchmark, x.rule_id, x.scope, " " + x.host if x.scope == "server" else ""))
             s.delete(x)
         return go("/compliance/exceptions", ok="unexcepted")
+
+    # ------------------------------------------------------------ CVE exceptions
+
+    def open_cve(pid, cve):
+        """The report row of an open CVE on a platform in the current report, or None."""
+        for p in jobs.current_model()["platforms"]:
+            if p["id"] == pid:
+                return next((r for r in p["cves"] if r["cve"] == cve), None)
+        return None
+
+    @api.get("/vulnerabilities/exceptions")
+    def cve_exceptions(request: Request, user=Depends(V)):
+        q = request.query_params
+        plat = q.get("platform", "")
+        cve = q.get("cve", "").strip().upper()[:64]
+        with db.Session() as s:
+            rows = s.scalars(select(CveException).order_by(CveException.platform, CveException.cve, CveException.system)).all()
+            s.expunge_all()
+        m = jobs.current_model()
+        platforms = [(p["id"], p["title"]) for p in m["platforms"] if not p.get("no_results")]
+        pick = None
+        if cve and auth.can(user.role, "vuln.exception"):
+            pick = open_cve(plat, cve) or {}
+        return a.page(request, "vuln_exceptions.html", {
+            "user": user, "sess": request.state.sess, "title": "CVE exceptions", "rows": rows, "platforms": platforms,
+            "may_except": auth.can(user.role, "vuln.exception"), "plat": plat, "cve": cve, "pick": pick,
+            "plat_label": PLATFORM_LABEL})
+
+    @api.post("/vulnerabilities/exceptions")
+    async def cve_exception_set(request: Request, user=Depends(a.need("vuln.exception"))):
+        """Accept one CVE on one or more systems (hosts, or images with their tag). A reason is required."""
+        form = await a.csrf(request)
+        pid = str(form.get("platform", "")).strip()[:32]
+        cve = str(form.get("cve", "")).strip().upper()[:64]
+        reason = str(form.get("reason", "")).strip()[:2000]
+        systems = sorted({str(x).strip()[:512] for x in form.getlist("system") if str(x).strip()})
+        back = "/vulnerabilities/exceptions?platform=%s&cve=%s" % (urllib.parse.quote(pid), urllib.parse.quote(cve))
+        if not reason:
+            return go(back, err="reason")
+        if not systems:
+            return go(back, err="nosystem")
+        row = open_cve(pid, cve)
+        if row is None or any(x not in row["systems"] for x in systems):
+            raise HTTPException(400, "That CVE is not open on those systems in the current report.")
+        with db.Session() as s, s.begin():
+            for system in systems:
+                x = s.scalar(select(CveException).where(CveException.platform == pid, CveException.cve == cve,
+                                                        CveException.system == system))
+                if x is None:
+                    x = CveException(platform=pid, cve=cve, system=system)
+                    s.add(x)
+                x.title, x.severity = (row.get("title") or "")[:2000], str(row.get("severity", ""))[:16]
+                x.reason, x.created_by, x.created_at = reason, user.username, utcnow()
+                a.audit(s, request, "cve_exception.set", "%s %s %s: %s" % (pid, cve, system, reason))
+        return go("/vulnerabilities/exceptions", ok="cveaccepted")
+
+    @api.post("/vulnerabilities/exceptions/{xid}/delete")
+    async def cve_exception_delete(request: Request, xid: int, user=Depends(a.need("vuln.exception"))):
+        await a.csrf(request)
+        with db.Session() as s, s.begin():
+            x = s.get(CveException, xid)
+            if x is None:
+                raise HTTPException(404, "There is no such exception.")
+            a.audit(s, request, "cve_exception.remove", "%s %s %s" % (x.platform, x.cve, x.system))
+            s.delete(x)
+        return go("/vulnerabilities/exceptions", ok="cveremoved")
 
     # ------------------------------------------------------------ home and about
 

@@ -248,6 +248,29 @@ def compliance_history(rows, rng, today, platforms):
     return {"labels": [l for l, _ in pts], "series": series, "range": rng}
 
 
+def apply_exceptions(sec, exc):
+    """Apply accepted CVEs to a ranked platform section (what the report shows; stored scans are not changed).
+    exc: {(cve, system): {"reason", "by", "at"}} for this platform. A system with an exception is moved out of its
+    CVE's `systems` into `accepted`; a CVE left with no open system leaves `cves` altogether, so the counts, charts
+    and filters see only what is still open. Those CVEs are listed in `sec["accepted"]` with their reasons."""
+    if not exc or not sec.get("cves"):
+        return sec
+    keep, accepted = [], []
+    for r in sec["cves"]:
+        done = [x for x in r.get("systems", []) if (r["cve"], x) in exc]
+        if not done:
+            keep.append(r)
+            continue
+        info = [{"system": x, **exc[(r["cve"], x)]} for x in done]
+        left = [x for x in r["systems"] if x not in done]
+        if left:
+            keep.append(dict(r, systems=left, accepted=info))
+        else:
+            accepted.append(dict(r, accepted=info))
+    sec["cves"], sec["accepted"] = keep, accepted
+    return sec
+
+
 def failed_platform(platform, error):
     """Section for a platform whose scan produced no results, so the report says so instead of leaving it out."""
     return {"id": platform, "title": PLATFORM_TITLE.get(platform, platform.title()), "subtitle": "", "totals": {},
