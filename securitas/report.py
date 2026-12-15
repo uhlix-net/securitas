@@ -21,6 +21,10 @@ SEV_RANK = {"CRITICAL": 0, "HIGH": 1, "IMPORTANT": 1, "MEDIUM": 2, "MODERATE": 2
 LEVELS = [("critical", "Critical"), ("high", "High / Important"), ("medium", "Medium / Moderate"), ("low", "Low"),
           ("unknown", "Unknown")]
 LEVEL_KEYS = [k for k, _ in LEVELS]
+# The report's filter and the pie charts also have the CVEs accepted on every system they were found on. Stored
+# statistics and the history graphs stay on LEVELS: an exception is applied when the report is built.
+FILTER_LEVELS = LEVELS + [("accepted", "Accepted")]
+FILTER_KEYS = [k for k, _ in FILTER_LEVELS]
 _LEVEL_OF = {"CRITICAL": "critical", "HIGH": "high", "IMPORTANT": "high", "MEDIUM": "medium", "MODERATE": "medium",
              "LOW": "low"}
 
@@ -159,8 +163,9 @@ def platform_levels(model):
     for p in model["platforms"]:
         if p.get("no_results"):
             continue
-        out.append({"id": p["id"], "title": p["title"], "total": len(p["cves"]),
-                    "levels": level_counts(r.get("severity", "") for r in p["cves"])})
+        lv = level_counts(r.get("severity", "") for r in p["cves"] if r.get("level") != "accepted")
+        lv["accepted"] = sum(1 for r in p["cves"] if r.get("level") == "accepted")
+        out.append({"id": p["id"], "title": p["title"], "total": len(p["cves"]), "levels": lv})
     return out
 
 
@@ -249,25 +254,23 @@ def compliance_history(rows, rng, today, platforms):
 
 
 def apply_exceptions(sec, exc):
-    """Apply accepted CVEs to a ranked platform section (what the report shows; stored scans are not changed).
-    exc: {(cve, system): {"reason", "by", "at"}} for this platform. A system with an exception is moved out of its
-    CVE's `systems` into `accepted`; a CVE left with no open system leaves `cves` altogether, so the counts, charts
-    and filters see only what is still open. Those CVEs are listed in `sec["accepted"]` with their reasons."""
+    """Mark the CVEs accepted on a system in a ranked platform section (what the report shows; stored scans are not
+    changed). exc: {(cve, system): {"reason", "by", "at"}} for this platform. A row keeps all its systems and gets
+    `accepted`: [{system, reason, by, at}] for those with an exception. A row with no open system left is level
+    "accepted" (its own pie slice and filter), is not a priority, and moves to the end of the list, so the counts,
+    priority lists and severity figures see only what is still open."""
     if not exc or not sec.get("cves"):
         return sec
-    keep, accepted = [], []
+    rows, done = [], []
     for r in sec["cves"]:
-        done = [x for x in r.get("systems", []) if (r["cve"], x) in exc]
-        if not done:
-            keep.append(r)
-            continue
-        info = [{"system": x, **exc[(r["cve"], x)]} for x in done]
-        left = [x for x in r["systems"] if x not in done]
-        if left:
-            keep.append(dict(r, systems=left, accepted=info))
+        info = [{"system": x, **exc[(r["cve"], x)]} for x in r.get("systems", []) if (r["cve"], x) in exc]
+        if not info:
+            rows.append(r)
+        elif len(info) == len(r.get("systems", [])):
+            done.append(dict(r, accepted=info, level="accepted", priority=False, status="Accepted"))
         else:
-            accepted.append(dict(r, accepted=info))
-    sec["cves"], sec["accepted"] = keep, accepted
+            rows.append(dict(r, accepted=info))
+    sec["cves"] = rows + done
     return sec
 
 

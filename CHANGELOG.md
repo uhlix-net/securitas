@@ -4,15 +4,17 @@
 
 ### New
 
-- **CVE exceptions.** *Vulnerabilities → Exceptions* accepts a CVE on a system, with a required reason: a **host**
-  (Linux, Windows) or an **image with its tag** (Kubernetes, for example `postgres:16.14`), as the report names it.
-  Admins add and remove them (pick the platform and CVE, then the systems); everyone can read them; every change is
-  in the audit log. They apply when the report is built, so they take effect at once, without a rescan: an accepted
-  CVE leaves the open counts, charts, priority and severity filters for that system, and a CVE accepted on every
-  system it was found on is listed under **Accepted CVEs** on the platform's report (and in the PDF) with its reason.
-  Scans still find it; stored scans, scan reports and history graphs are not changed, and the per-system Critical and
-  High figures in the server tables are counted when the scan runs. A new image tag, or a host added again under the
-  same name, starts without exceptions; removing a Linux or Windows target deletes its exceptions.
+- **CVE exceptions.** On a platform's report, **Exceptions** under a CVE has a drop-down per system, like the
+  compliance rules: *No exception* or *SERVER EXCEPTION* with a required reason. A system is a **host** (Linux,
+  Windows) or an **image with its tag** (Kubernetes, for example `postgres:16.14`), as the report names it. Admins
+  set them, everyone can read them (*Vulnerabilities → Exceptions* lists them; admins can remove them there too),
+  and every change is in the audit log. They apply when the report is built, so they take effect at once, without a
+  rescan: the system shows **Accepted** with its reason; a CVE accepted on every system it was found on is no longer
+  a priority, leaves the priority, severity and home counts, moves to the end of the list, and has its own
+  **Accepted** slice in the pie charts and an **Accepted** filter. Scans still find it; stored scans, scan
+  reports and history graphs are not changed, and the per-system Critical and High figures in the server tables are
+  counted when the scan runs. A new image tag, or a host added again under the same name, starts without
+  exceptions; removing a Linux or Windows target deletes its exceptions.
 
 ## 0.6.1 (2026-12-10)
 
