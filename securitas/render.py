@@ -130,17 +130,20 @@ def parse_view(params):
             except (ValueError, IndexError):
                 pass
     clean = lambda vals: sorted({v.strip()[:80] for v in vals if v and v.strip()})
+    show = (get("show") or [""])[0]
     return {"levels": levels, "priority_only": (get("priority") or [""])[0] == "1", "pages": pages,
-            "os": clean(get("os")), "osver": clean(get("osver"))}
+            "os": clean(get("os")), "osver": clean(get("osver")), "show": show if show in SHOWS else ""}
 
 
 def default_view():
-    return {"levels": list(LEVEL_KEYS), "priority_only": False, "pages": {}, "os": [], "osver": []}
+    return {"levels": list(LEVEL_KEYS), "priority_only": False, "pages": {}, "os": [], "osver": [], "show": ""}
 
 
 def view_query(view, pages=None):
     """Query string that reproduces the filter (and the given pages), '' for the default view."""
     q = []
+    if view.get("show"):
+        q.append(("show", view["show"]))
     if set(view["levels"]) != set(LEVEL_KEYS):
         q += [("sev", k) for k in view["levels"]]
     if view["priority_only"]:
@@ -150,7 +153,33 @@ def view_query(view, pages=None):
     return urllib.parse.urlencode(q)
 
 
+# What the home page's numbers open: one cross-platform list of exactly the items that were counted
+SHOWS = {"priority": "priority CVEs", "kev": "known exploited CVEs (CISA KEV)",
+         "critical": "critical priority CVEs", "systems": "systems scanned"}
+
+
+def _show_match(show, r):
+    if show == "priority":
+        return is_priority(r)
+    if show == "kev":
+        return bool(r.get("kev"))
+    if show == "critical":      # the Critical number counts the priority CVEs rated critical
+        return is_priority(r) and str(r.get("severity", "")).lower() == "critical"
+    return True
+
+
+def focus_model(model, view):
+    """The model reduced to the platforms that have something to show for view['show'] (the model itself without one)."""
+    show = (view or {}).get("show")
+    if show not in SHOWS:
+        return model
+    keep = [p for p in model["platforms"] if (p.get("systems") if show == "systems" else filtered(p, view))]
+    return dict(model, platforms=keep)
+
+
 def view_label(view):
+    if view.get("show") in SHOWS:
+        return SHOWS[view["show"]] + ", all platforms"
     names = dict(LEVELS)
     lv = "all severity levels" if set(view["levels"]) == set(LEVEL_KEYS) else ", ".join(names[k] for k in view["levels"])
     osf = ", ".join(view.get("osver") or view.get("os") or [])
@@ -160,8 +189,11 @@ def view_label(view):
 def filtered(p, view):
     lv = set(view["levels"])
     hosts = host_filter(p, view)
+    show = view.get("show")
+    if show == "systems":
+        return []
     rows = [r for r in p["cves"] if (r.get("level") or sev_level(r.get("severity", ""))) in lv
-            and (not view["priority_only"] or is_priority(r))]
+            and (not view["priority_only"] or is_priority(r)) and _show_match(show, r)]
     if hosts is None:
         return rows
     # only CVEs on the kept servers, each listing only those servers
@@ -255,7 +287,9 @@ def _section(p, view=None, paged=False):
         return '<section id="%s"><h2>%s%s%s</h2>%s%s<p class="muted">No results: nothing from this platform is included in the report.</p></section>' % (
             e(p["id"]), e(p["title"]), badge, scanned, fail, warn)
     return '<section id="%s"><h2>%s%s%s</h2><p class="sub">%s</p>%s%s<div class="stats">%s</div>%s%s</section>' % (
-        e(p["id"]), e(p["title"]), badge, scanned, e(p["subtitle"]), fail, warn, totals, _systems(p, view), _cves(p, view, paged))
+        e(p["id"]), e(p["title"]), badge, scanned, e(p["subtitle"]), fail, warn, totals,
+        "" if view and view.get("show") in ("priority", "kev", "critical") else _systems(p, view),
+        "" if view and view.get("show") == "systems" else _cves(p, view, paged))
 
 
 STATUS_BADGE = {"done": "OK", "failed": "Scan failed", "partial": "Partial scan", "off": "Turned off"}
@@ -268,7 +302,8 @@ def platform_nav(model, view=None, base="#", current=None):
     return "".join('<a href="%s%s"%s>%s <span>%s</span></a>' % (
         e(base), e(p["id"]), ' class="on" aria-current="page"' if p["id"] == current else "", e(p["title"]),
         ("off" if p.get("turned_off") else "failed") if p.get("no_results")
-        else "%s%s" % (format(len(filtered(p, view)), ","), " !" if p.get("failure") else "")) for p in model["platforms"])
+        else "%s%s" % (format(len(p["systems"]) if view.get("show") == "systems" else len(filtered(p, view)), ","),
+                       " !" if p.get("failure") else "")) for p in model["platforms"])
 
 
 def summary_table(model, link_base="#"):
