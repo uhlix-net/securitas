@@ -304,6 +304,23 @@ class ComplianceException(Base):
     created_by: Mapped[str] = mapped_column(String(255), default="")
 
 
+class CveException(Base):
+    """An accepted CVE on one system: a host (Linux, Windows) or an image with its tag (Kubernetes), always as it
+    is named in the report. Applied when the report is built, so it takes effect at once, without a rescan; stored
+    scans and history are not changed. The reason is required."""
+    __tablename__ = "cve_exceptions"
+    __table_args__ = (UniqueConstraint("platform", "cve", "system"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    platform: Mapped[str] = mapped_column(String(32), index=True)
+    cve: Mapped[str] = mapped_column(String(64), index=True)
+    system: Mapped[str] = mapped_column(String(512))
+    title: Mapped[str] = mapped_column(Text, default="")
+    severity: Mapped[str] = mapped_column(String(16), default="")
+    reason: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime.datetime] = mapped_column(TZDateTime(), default=utcnow)
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+
+
 class Database:
     def __init__(self, url):
         kw = {"pool_pre_ping": True, "future": True}
@@ -380,4 +397,4 @@ def audit(s, user, ip, action, detail=""):
 
 
 __all__ = ["Database", "User", "Session", "LoginState", "RoleMapping", "Target", "Schedule", "Scan", "PlatformResult",
-           "ResultStats", "AuditEvent", "Setting", "Benchmark", "BenchmarkRule", "BenchmarkFile", "ComplianceSchedule", "ComplianceScan", "ComplianceResult", "ComplianceException", "get_setting", "set_setting", "audit", "utcnow", "select", "func"]
+           "ResultStats", "AuditEvent", "Setting", "Benchmark", "BenchmarkRule", "BenchmarkFile", "ComplianceSchedule", "ComplianceScan", "ComplianceResult", "ComplianceException", "CveException", "get_setting", "set_setting", "audit", "utcnow", "select", "func"]

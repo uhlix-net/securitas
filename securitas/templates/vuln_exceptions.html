@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block content %}
+<section>
+  <h2>CVE exceptions</h2>
+  <p class="sub">A CVE accepted on one system: a <strong>host</strong> (Linux, Windows) or an <strong>image with its tag</strong> (Kubernetes, for example <span class="mono">postgres:16.14</span>), exactly as the report names it. A reason is required. An accepted CVE leaves the open counts, charts and lists for that system at once, without a rescan, and is listed under <em>Accepted CVEs</em> on the platform's report with its reason (also in the PDF). The CVE is still found by every scan; stored scans and history graphs are not changed. A new image tag or a host added again under the same name starts without exceptions, and removing a Linux or Windows target deletes its exceptions. Every change is in the audit log.</p>
+  {% if may_except %}
+  <form method="get" class="filters"><div class="row">
+    <div><label for="pl">Platform</label><select id="pl" name="platform">{% for pid, ptitle in platforms %}<option value="{{ pid }}"{% if plat == pid %} selected{% endif %}>{{ ptitle }}</option>{% endfor %}</select></div>
+    <div><label for="cv">CVE</label><input id="cv" name="cve" value="{{ cve }}" placeholder="CVE-2011-3389" class="mono"></div>
+    <div><button class="btn">Find systems</button></div>
+  </div></form>
+  {% if pick is not none and cve %}
+    {% if not pick %}<p class="muted">{{ cve }} is not open on any {{ plat_label.get(plat, plat) }} system in the current report.</p>
+    {% else %}
+    <form method="post" action="/vulnerabilities/exceptions" class="filters">
+      <input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="platform" value="{{ plat }}"><input type="hidden" name="cve" value="{{ cve }}">
+      <h3>{{ cve }} <span class="count">{{ pick.severity }}{% if pick.title %} &middot; {{ pick.title }}{% endif %}</span></h3>
+      <fieldset><legend>Accept on</legend>
+      {% for x in pick.systems %}<label class="inline"><input type="checkbox" name="system" value="{{ x }}"> <span class="mono">{{ x }}</span></label><br>{% endfor %}
+      </fieldset>
+      <div class="row"><div><label for="rs">Reason (required)</label><input id="rs" name="reason" size="60" required maxlength="2000"></div>
+      <div><button class="btn primary">Accept</button></div></div>
+    </form>
+    {% endif %}
+  {% endif %}
+  {% endif %}
+  {% if not rows %}<p class="muted">No CVE exceptions yet.</p>{% else %}
+  <div class="scroll"><table>
+    <thead><tr><th>CVE</th><th>Description</th><th>Severity</th><th>Platform</th><th>System</th><th>Reason</th><th>Saved</th>{% if may_except %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for x in rows %}
+    <tr>
+      <td class="mono nowrap">{{ x.cve }}</td>
+      <td class="small">{{ x.title }}</td>
+      <td class="nowrap">{{ x.severity }}</td>
+      <td class="nowrap">{{ plat_label.get(x.platform, x.platform) }}</td>
+      <td class="mono small">{{ x.system }}</td>
+      <td class="small">{{ x.reason }}</td>
+      <td class="small nowrap">{{ fmt(x.created_at) }}{% if x.created_by %}<br><span class="muted">{{ x.created_by }}</span>{% endif %}</td>
+      {% if may_except %}<td><form method="post" action="/vulnerabilities/exceptions/{{ x.id }}/delete"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><button class="btn">{{ icon("trash") }}Remove</button></form></td>{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% endif %}
+</section>
+{% endblock %}
