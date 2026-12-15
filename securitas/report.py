@@ -104,6 +104,8 @@ def build_platform(raw, rk):
                "level": sev_level(f.get("severity", "")), "priority": bool(rk.priority(f["cve"])),
                "systems": sorted(f.get("systems", [])), "component": f.get("component", ""), "fix": f.get("fix", ""),
                "status": f.get("status", "Open")}
+        if f.get("cluster"):
+            row["cluster"] = f["cluster"]
         rows.append(rk.enrich(row))
     rows.sort(key=lambda r: (0 if r["priority"] else 1,) + Ranker.order(r))
     totals = dict(raw.get("totals", {}))
@@ -308,6 +310,7 @@ def kubernetes_raw(reports, cluster_name=""):
         row["component"] = ", ".join(pk[:4]) + (" …" if len(pk) > 4 else "")
         row["fix"] = ("Update the image (package fixed in " + ", ".join(fx)[:80] + ")") if fx else "No fix published"
         row["status"] = "Open"
+        row["cluster"] = cluster_name or "cluster"
         out.append(row)
     return {
         "id": "kubernetes",
