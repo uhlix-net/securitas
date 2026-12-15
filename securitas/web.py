@@ -514,6 +514,16 @@ def create_app(cfg, db, jobs):
     def current_report(request: Request, user=Depends(V)):
         """Overview: the summary table; each platform has its own page (/report/<platform>)."""
         m = jobs.current_model()
+        view = render.parse_view(request.query_params)
+        if view["show"]:
+            # a number on the home page: exactly those items, across all platforms, on one page
+            fm = render.focus_model(m, view)
+            q = render.view_query(view)
+            return a.page(request, "report.html", {"user": user, "sess": request.state.sess, "title": "Report", "model": fm,
+                                                   "body": render.report_body(fm, view, paged=True, summary=False),
+                                                   "nav": render.platform_nav(fm, view, base="#"), "filters": "",
+                                                   "pdf": "/report.pdf?" + q, "pdf_name": render.pdf_name(m),
+                                                   "pdf_label": "Export to PDF"})
         return a.page(request, "report.html", {"user": user, "sess": request.state.sess, "title": "Report", "model": m,
                                                "body": render.report_body(m, None, summary=True, platform_sections=False,
                                                                           link_base="/report/"),
@@ -569,8 +579,8 @@ def create_app(cfg, db, jobs):
     @api.get("/report.pdf")
     def report_pdf(request: Request, user=Depends(V)):
         m = jobs.current_model()
-        return pdf_response(m, ("current", json.dumps(m, sort_keys=True, default=str).__hash__()),
-                            render.parse_view(request.query_params))
+        view = render.parse_view(request.query_params)
+        return pdf_response(render.focus_model(m, view), ("current", json.dumps(m, sort_keys=True, default=str).__hash__()), view)
 
     @api.get("/data.json")
     def data_json(request: Request, user=Depends(V)):

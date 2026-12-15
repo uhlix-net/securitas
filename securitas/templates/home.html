@@ -46,10 +46,10 @@
 {% endif %}
 {% else %}
 <div class="stats" role="group" aria-label="Vulnerabilities at a glance">
-  <a class="stat" href="/vulnerabilities"><span class="tile">{{ icon("star") }}</span><span><div class="v">{{ "{:,}".format(vtot.priority) }}</div><div class="k">Priority CVEs</div></span></a>
-  <a class="stat{% if vtot.kev %} alert{% endif %}" href="/report"><span class="tile">{{ icon("fire") }}</span><span><div class="v{% if vtot.kev %} hot{% endif %}">{{ "{:,}".format(vtot.kev) }}</div><div class="k">Known exploited (CISA KEV)</div></span></a>
-  <a class="stat" href="/report"><span class="tile">{{ icon("alert") }}</span><span><div class="v">{{ "{:,}".format(vtot.critical) }}</div><div class="k">Critical</div></span></a>
-  <a class="stat" href="/vulnerabilities"><span class="tile">{{ icon("server") }}</span><span><div class="v">{{ "{:,}".format(vtot.systems) }}</div><div class="k">Systems scanned for CVEs</div></span></a>
+  <a class="stat" href="/report?show=priority"><span class="tile">{{ icon("star") }}</span><span><div class="v">{{ "{:,}".format(vtot.priority) }}</div><div class="k">Priority CVEs</div></span></a>
+  <a class="stat{% if vtot.kev %} alert{% endif %}" href="/report?show=kev"><span class="tile">{{ icon("fire") }}</span><span><div class="v{% if vtot.kev %} hot{% endif %}">{{ "{:,}".format(vtot.kev) }}</div><div class="k">Known exploited (CISA KEV)</div></span></a>
+  <a class="stat" href="/report?show=critical"><span class="tile">{{ icon("alert") }}</span><span><div class="v">{{ "{:,}".format(vtot.critical) }}</div><div class="k">Critical</div></span></a>
+  <a class="stat" href="/report?show=systems"><span class="tile">{{ icon("server") }}</span><span><div class="v">{{ "{:,}".format(vtot.systems) }}</div><div class="k">Systems scanned for CVEs</div></span></a>
 </div>
 <section>
   <h2>Vulnerabilities</h2>
