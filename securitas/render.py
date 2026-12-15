@@ -223,15 +223,17 @@ def _cves(p, view=None, paged=False):
         pages = (len(rows_all) + PAGE_SIZE - 1) // PAGE_SIZE
         page = min(view["pages"].get(p["id"], 1), pages)
         rows_page = rows_all[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
-    head = "".join("<th>%s</th>" % e(h) for h in
+    cl = p["id"] == "kubernetes"    # Kubernetes lists the cluster a CVE was found on, first
+    head = ("<th>Cluster</th>" if cl else "") + "".join("<th>%s</th>" % e(h) for h in
                    ["CVE", "Description", "Severity", "Known exploited", "EPSS", p["affected_label"], "Component", "Fix", "Status"])
     rows = []
     for r in rows_page:
         pri = ' <span class="pri" title="Priority: in CISA KEV or at or above the EPSS threshold">priority</span>' if (
             is_priority(r) and not r["kev"]) else ""
-        rows.append('<tr%s><td class="mono nowrap">%s%s</td><td>%s</td><td>%s</td><td class="nowrap">%s</td><td class="n">%s</td>'
+        rows.append('<tr%s>%s<td class="mono nowrap">%s%s</td><td>%s</td><td>%s</td><td class="nowrap">%s</td><td class="n">%s</td>'
                     '<td class="mono small aff">%s</td><td class="small">%s</td><td class="small">%s</td><td class="small">%s</td></tr>' % (
-                        ' class="iskev"' if r["kev"] else "", _link(r["cve"]), pri,
+                        ' class="iskev"' if r["kev"] else "",
+                        '<td class="nowrap">%s</td>' % e(r.get("cluster") or "-") if cl else "", _link(r["cve"]), pri,
                         e(r["title"]) or '<span class="muted">No description</span>', _sev(r["severity"]), _kev(r),
                         _epss(r["epss"]), "<br>".join(e(s) for s in r["systems"]), e(r["component"]), e(r["fix"]), e(r["status"])))
     pager = _pager(p, view, page, pages)
