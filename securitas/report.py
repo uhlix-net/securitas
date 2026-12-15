@@ -288,7 +288,7 @@ def kubernetes_raw(reports, cluster_name=""):
     systems, cves = [], {}
     for img in where:
         vs = findings.get(img, {})
-        systems.append({"name": img, "namespaces": ", ".join(sorted(n for n in where[img] if n)),
+        systems.append({"cluster": cluster_name or "cluster", "name": img, "namespaces": ", ".join(sorted(n for n in where[img] if n)),
                         "critical": sum(v.get("severity") == "CRITICAL" for v in vs.values()),
                         "high": sum(v.get("severity") == "HIGH" for v in vs.values()),
                         "status": "Open", "_cves": sorted({c for (c, _) in vs})})
@@ -320,7 +320,8 @@ def kubernetes_raw(reports, cluster_name=""):
                    "Critical findings": sum(v.get("severity") == "CRITICAL" for vs in findings.values() for v in vs.values())},
         "systems_caption": "Images with a critical finding or a priority CVE",
         "systems_filter": "critical_or_priority",
-        "system_columns": [{"key": "name", "label": "Image", "type": "mono"},
+        "system_columns": [{"key": "cluster", "label": "Cluster", "type": "text"},
+                           {"key": "name", "label": "Image", "type": "mono"},
                            {"key": "namespaces", "label": "Namespace", "type": "text"},
                            {"key": "critical", "label": "Critical", "type": "num"},
                            {"key": "high", "label": "High", "type": "num"},
