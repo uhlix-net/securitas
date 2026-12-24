@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<section>
+  <h2>API tokens</h2>
+  <p class="sub">A token lets automation (Ansible, Semaphore) call <span class="mono">/api/v1</span> with <span class="mono">Authorization: Bearer &lt;token&gt;</span>. A token is not a user: it has only the permissions you tick, and every call it makes is in the <a href="/audit">audit log</a> as <span class="mono">token:&lt;name&gt;</span>. Only a hash of the token is kept, so it is shown once, when you create it.</p>
+  <p class="hint">Trust: a token with <em>add targets</em> decides which hosts Securitas scans, and, with the Linux agent installed, what its checks run as root. Treat it like a Semaphore key, give each system its own token, and remove tokens you no longer use.</p>
+</section>
+{% if new_token %}
+<section>
+  <h2>Token for {{ new_name }}</h2>
+  <div class="warn"><p>Copy it now. It cannot be shown again.</p></div>
+  <pre class="log">{{ new_token }}</pre>
+</section>
+{% endif %}
+<section>
+  <h2>Create a token</h2>
+  <form method="post" action="/settings/tokens"><input type="hidden" name="csrf" value="{{ sess.csrf }}">
+    <div class="row">
+      <div><label for="tn">Name</label><input id="tn" type="text" name="name" maxlength="64" placeholder="semaphore" required></div>
+      <div>
+        <label>Permissions</label>
+        {% for p, d in api_perms.items() %}<label class="check"><input type="checkbox" name="perm" value="{{ p }}"{% if p == "view" %} checked{% endif %}> <span class="mono">{{ p }}</span>: {{ d }}</label>{% endfor %}
+      </div>
+      <div><button class="btn">{{ icon("save") }}Create</button></div>
+    </div>
+  </form>
+</section>
+<section>
+  <h2>Tokens</h2>
+  {% if rows %}
+  <table>
+    <thead><tr><th>Name</th><th>Permissions</th><th>Created</th><th>Last used</th><th>State</th><th></th></tr></thead>
+    <tbody>
+    {% for t in rows %}
+      <tr>
+        <td>{{ t.name }}</td>
+        <td class="mono">{{ t.perms | join(", ") }}</td>
+        <td>{{ fmt(t.created_at) }} by {{ t.created_by or "the command line" }}</td>
+        <td>{{ fmt(t.last_used) if t.last_used else "never" }}</td>
+        <td>{{ "disabled" if t.disabled else "active" }}</td>
+        <td>
+          <form method="post" action="/settings/tokens/{{ t.id }}" style="display:inline"><input type="hidden" name="csrf" value="{{ sess.csrf }}">
+            <button class="btn" name="action" value="{{ 'enable' if t.disabled else 'disable' }}">{{ "Enable" if t.disabled else "Disable" }}</button>
+            <label class="check"><input type="checkbox" name="confirm"> confirm</label>
+            <button class="btn" name="action" value="delete">Delete</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="hint">No tokens yet.</p>{% endif %}
+</section>
+{% endblock %}

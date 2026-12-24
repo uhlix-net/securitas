@@ -37,8 +37,11 @@ PERMISSIONS = {
     "compliance.exception": "admin",
     "vuln.exception": "admin",     # accept a CVE on a system (host or image); viewers can read them
     "tls.manage": "admin",
+    "api.manage": "admin",         # Settings > API tokens: create and revoke the tokens for /api/v1
     "agent.manage": "admin",       # Settings > Agent: install instructions and which addresses may connect         # Settings > Certificates: replace the web site's TLS certificate   # accept a failed rule (baseline or server exception); viewers can read them
 }
+# What an API token may be given. A token is not a user: it carries only these permissions, never a role.
+API_PERMS = {"view": "read targets and scans", "target.edit": "add targets", "scan.run": "start scans"}
 _ph = PasswordHasher()
 _DUMMY = _ph.hash(secrets.token_urlsafe(16))   # verified on unknown users so timing does not reveal them
 
@@ -309,10 +312,14 @@ class Oidc:
                 "groups": sorted({str(g) for g in groups}, key=str.lower), "sub": str(claims.get("sub", ""))}
 
 
+def new_api_token():
+    return "sec_" + secrets.token_urlsafe(32)
+
+
 def token_hash(tok):
     return hashlib.sha256(tok.encode()).hexdigest()
 
 
-__all__ = ["ROLES", "ROLE_LABEL", "PERMISSIONS", "can", "rank", "hash_password", "verify_password", "password_problem",
+__all__ = ["API_PERMS", "new_api_token", "ROLES", "ROLE_LABEL", "PERMISSIONS", "can", "rank", "hash_password", "verify_password", "password_problem",
            "role_from_groups", "group_cn", "Throttle", "ldap_lookup", "LdapError", "Oidc", "OidcError", "token_hash",
            "ssl_context", "json"]

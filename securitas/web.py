@@ -23,7 +23,7 @@ from sqlalchemy import String, cast, delete, func, select
 from . import __version__, auth, charts, compliance, icons, purge, render, report, scan_linux, scan_windows, schedule_ui, sources
 from .config import PLATFORMS
 from .settings import FIELDS, SettingsError
-from .db import (AuditEvent, Benchmark, BenchmarkFile, BenchmarkRule, ComplianceException, CveException, ComplianceResult, ComplianceScan, ComplianceSchedule, LoginState, PlatformResult, ResultStats, RoleMapping,
+from .db import (ApiToken, AuditEvent, Benchmark, BenchmarkFile, BenchmarkRule, ComplianceException, CveException, ComplianceResult, ComplianceScan, ComplianceSchedule, LoginState, PlatformResult, ResultStats, RoleMapping,
                  Scan, Schedule, Session, Target, User, audit, get_setting, set_setting, utcnow)
 from .jobs import STATUS_LABEL, fmt_time, next_run, valid_cron
 
@@ -50,6 +50,7 @@ MESSAGES = {
 ERRORS = {
     "csrf": "The form expired. Please try again.", "noplat": "Pick at least one platform or host.",
     "cron": "That is not a valid cron expression (5 fields: minute hour day month weekday).",
+    "token": "Use a name of letters, digits, dot, dash or underscore, and give the token at least one permission.",
     "exists": "That name is already in use.", "pw": "", "self": "You cannot change or remove your own account here.",
     "lastadmin": "At least one admin must remain.", "host": "Enter a host name.", "group": "Enter a group name.",
     "managed": "This account's password is managed by the deployment (SECURITAS_ADMIN_PASSWORD).",
@@ -271,6 +272,8 @@ def create_app(cfg, db, jobs):
 
     @api.exception_handler(HTTPException)
     async def _http(request, exc):
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"error": str(exc.detail)}, status_code=exc.status_code, headers={**HEADERS, **(exc.headers or {})})
         user = getattr(request.state, "user", None)
         if exc.status_code in (403, 404) and user is not None:
             return a.page(request, "message.html", {"user": user, "sess": request.state.sess,
@@ -333,6 +336,151 @@ def create_app(cfg, db, jobs):
             set_setting(s, "agent_ssh_from", allowed)
             a.audit(s, request, "agent.allowed_from", allowed or "(any address)")
         return go("/settings/agent", ok="saved")
+
+    # ------------------------------------------------------------ API (/api/v1): bearer tokens, JSON, no cookies, no CSRF
+
+    def api_token(perm):
+        """Dependency: a valid, enabled token that carries `perm`. Cookies are ignored on /api/v1, so CSRF does not apply."""
+        def dep(request: Request):
+            scheme, _, val = request.headers.get("authorization", "").partition(" ")
+            val = val.strip()
+            if scheme.lower() != "bearer" or not val:
+                raise HTTPException(401, "A bearer token is required.", headers={"WWW-Authenticate": "Bearer"})
+            with db.Session() as s, s.begin():
+                t = s.scalar(select(ApiToken).where(ApiToken.token_hash == auth.token_hash(val)))
+                if t is None or t.disabled:
+                    raise HTTPException(401, "Invalid token.", headers={"WWW-Authenticate": "Bearer"})
+                if perm not in (t.perms or []):
+                    raise HTTPException(403, "This token does not have the %s permission." % perm)
+                t.last_used = utcnow()
+                request.state.api_token = t.name
+            return request.state.api_token
+        return dep
+
+    def api_audit(s, request, action, detail):
+        audit(s, "token:" + request.state.api_token, a.ip(request), action, detail)
+
+    def target_json(t):
+        return {"id": t.id, "platform": t.platform, "host": t.host, "label": t.label, "enabled": t.enabled,
+                "host_key_recorded": bool(t.host_key)}
+
+    async def api_body(request):
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "The body must be JSON.")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "The body must be a JSON object.")
+        return body
+
+    @api.get("/api/v1/targets")
+    def api_targets(request: Request, tok=Depends(api_token("view"))):
+        with db.Session() as s:
+            rows = s.scalars(select(Target).order_by(Target.platform, Target.host)).all()
+        return JSONResponse([target_json(t) for t in rows], headers=HEADERS)
+
+    @api.post("/api/v1/targets")
+    async def api_target_add(request: Request, tok=Depends(api_token("target.edit"))):
+        body = await api_body(request)
+        platform, host = str(body.get("platform", "")), str(body.get("host", "")).strip().lower()
+        label = str(body.get("label", "")).strip()[:255]
+        if platform not in ("linux", "windows"):
+            raise HTTPException(400, "platform must be linux or windows.")
+        if not host or len(host) > 255 or not all(c.isalnum() or c in ".-_:" for c in host):
+            raise HTTPException(400, "host is missing or not valid.")
+        with db.Session() as s, s.begin():
+            if s.scalar(select(Target).where(Target.platform == platform, Target.host == host)):
+                raise HTTPException(409, "That target already exists.")
+            t = Target(platform=platform, host=host, label=label)
+            s.add(t)
+            s.flush()
+            api_audit(s, request, "target.added", "%s %s" % (platform, host))
+            out = target_json(t)
+        return JSONResponse(out, status_code=201, headers=HEADERS)
+
+    @api.post("/api/v1/scans")
+    async def api_scan_run(request: Request, tok=Depends(api_token("scan.run"))):
+        """Starts a vulnerability scan of whole platforms (every enabled target of each), like the Scans page."""
+        body = await api_body(request)
+        want = body.get("platforms")
+        if not isinstance(want, list) or not want or not all(isinstance(p, str) for p in want):
+            raise HTTPException(400, "platforms must be a list such as [\"linux\"].")
+        bad = [p for p in want if p not in PLATFORMS]
+        if bad:
+            raise HTTPException(400, "Unknown platform: %s." % ", ".join(bad))
+        eff = a.eff()
+        plats = [p for p in PLATFORMS if p in want and eff.platform_on(p)]
+        if not plats:
+            raise HTTPException(400, "None of those platforms is enabled.")
+        with db.Session() as s, s.begin():
+            scan = jobs.enqueue(s, plats, "manual", "token:" + tok)
+            api_audit(s, request, "scan.run", "#%d %s" % (scan.id, ", ".join(plats)))
+            sid = scan.id
+        return JSONResponse({"id": sid, "status": "queued", "platforms": plats}, status_code=202, headers=HEADERS)
+
+    @api.get("/api/v1/scans/{sid}")
+    def api_scan(request: Request, sid: int, tok=Depends(api_token("view"))):
+        with db.Session() as s:
+            scan = s.get(Scan, sid)
+            if scan is None:
+                raise HTTPException(404, "There is no scan #%d." % sid)
+            out = {"id": scan.id, "status": scan.status, "platforms": scan.platforms, "trigger": scan.trigger,
+                   "requested_by": scan.requested_by, "created_at": scan.created_at.isoformat(),
+                   "started_at": scan.started_at.isoformat() if scan.started_at else None,
+                   "finished_at": scan.finished_at.isoformat() if scan.finished_at else None, "error": scan.error}
+        return JSONResponse(out, headers=HEADERS)
+
+    # ------------------------------------------------------------ Settings > API tokens
+
+    def token_rows():
+        with db.Session() as s:
+            return s.scalars(select(ApiToken).order_by(ApiToken.name)).all()
+
+    def tokens_ctx(request, user, **extra):
+        return {"user": user, "sess": request.state.sess, "title": "API tokens", "rows": token_rows(),
+                "api_perms": auth.API_PERMS, "new_token": "", "new_name": "", **extra}
+
+    @api.get("/settings/tokens")
+    def tokens_page(request: Request, user=Depends(a.need("api.manage"))):
+        return a.page(request, "tokens.html", tokens_ctx(request, user))
+
+    @api.post("/settings/tokens")
+    async def tokens_add(request: Request, user=Depends(a.need("api.manage"))):
+        form = await a.csrf(request)
+        name = str(form.get("name", "")).strip()
+        perms = [p for p in auth.API_PERMS if p in form.getlist("perm")]
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name) or not perms:
+            return go("/settings/tokens", err="token")
+        tok = auth.new_api_token()
+        with db.Session() as s, s.begin():
+            if s.scalar(select(ApiToken).where(ApiToken.name == name)):
+                return go("/settings/tokens", err="exists")
+            s.add(ApiToken(name=name, token_hash=auth.token_hash(tok), perms=perms, created_by=user.username))
+            a.audit(s, request, "token.created", "%s (%s)" % (name, ", ".join(perms)))
+        return a.page(request, "tokens.html", tokens_ctx(request, user, new_token=tok, new_name=name))
+
+    @api.post("/settings/tokens/{tid}")
+    async def tokens_edit(request: Request, tid: int, user=Depends(a.need("api.manage"))):
+        form = await a.csrf(request)
+        action = str(form.get("action", ""))
+        with db.Session() as s, s.begin():
+            t = s.get(ApiToken, tid)
+            if t is None:
+                raise HTTPException(404, "No such token.")
+            if action == "disable":
+                t.disabled = True
+                a.audit(s, request, "token.disabled", t.name)
+            elif action == "enable":
+                t.disabled = False
+                a.audit(s, request, "token.enabled", t.name)
+            elif action == "delete":
+                if form.get("confirm") != "on":
+                    return go("/settings/tokens", err="csrf")
+                a.audit(s, request, "token.deleted", t.name)
+                s.delete(t)
+            else:
+                raise HTTPException(400, "Unknown action.")
+        return go("/settings/tokens", ok="saved")
 
     @api.get("/healthz")
     def healthz():
@@ -1023,6 +1171,7 @@ def create_app(cfg, db, jobs):
         ("users", "Users", "user.manage", "Local accounts (add, reset passwords, disable), and LDAP and SSO users with their roles."),
         ("authentication", "Authentication", "auth.manage", "Local sign-in, LDAP and single sign-on settings, group to role mappings."),
         ("credentials", "Scan credentials", "credentials.edit", "The SSH account and key for Linux scans and the WinRM account for Windows scans, with a connection test."),
+        ("tokens", "API tokens", "api.manage", "Tokens for automation (such as Ansible or Semaphore) to add targets and start scans through /api/v1, each limited to the permissions you give it."),
         ("agent", "Agent", "agent.manage", "Install the Securitas agent on Linux hosts for compliance checks: the one-line installer, the RPM and the addresses allowed to connect."),
         ("certificates", "Certificates", "tls.manage", "The web site's TLS certificate: see the one in use and replace it with a new certificate and key (PEM or PFX)."),
     ]

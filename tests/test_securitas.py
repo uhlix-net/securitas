@@ -1455,6 +1455,142 @@ def _ed25519_key():
 ED25519_KEY = _ed25519_key()
 
 
+class ApiTokens(unittest.TestCase):
+    """/api/v1: bearer tokens limited to the permissions they were given; the cookie forms are unchanged."""
+
+    def setUp(self):
+        self.app, self.db, self.jobs, self.cfg = make_app()
+        self.c = client(self.app)
+        login(self.c, "admin", ADMIN_PW)
+        r = self.c.post("/settings/tokens", data={"csrf": csrf(self.c, "/settings/tokens"), "name": "semaphore",
+                                                  "perm": ["view", "target.edit", "scan.run"]})
+        self.token = re.search(r"sec_[A-Za-z0-9_-]+", r.text).group(0)
+        self.anon = client(self.app)
+
+    def h(self, tok=None):
+        return {"Authorization": "Bearer " + (tok or self.token)}
+
+    def make(self, name, perms):
+        from securitas import auth
+        from securitas.db import ApiToken
+        tok = auth.new_api_token()
+        with self.db.Session() as s, s.begin():
+            s.add(ApiToken(name=name, token_hash=auth.token_hash(tok), perms=perms))
+        return tok
+
+    def test_token_is_shown_once_and_stored_hashed(self):
+        from securitas.db import ApiToken, select
+        with self.db.Session() as s:
+            t = s.scalar(select(ApiToken))
+        self.assertNotIn(self.token, t.token_hash)
+        self.assertEqual(len(t.token_hash), 64)
+        self.assertNotIn(self.token, self.c.get("/settings/tokens").text)
+
+    def test_missing_or_bad_token_is_401(self):
+        for hdr in ({}, {"Authorization": "Bearer nope"}, {"Authorization": "Basic abc"}, {"Authorization": "Bearer "}):
+            r = self.anon.get("/api/v1/targets", headers=hdr)
+            self.assertEqual(r.status_code, 401, hdr)
+            self.assertEqual(r.headers["content-type"].split(";")[0], "application/json")
+        self.assertEqual(self.anon.post("/api/v1/targets", json={"platform": "linux", "host": "x.example"}).status_code, 401)
+
+    def test_cookie_session_does_not_work_on_the_api(self):
+        self.assertEqual(self.c.get("/api/v1/targets").status_code, 401)
+
+    def test_permission_is_checked_per_endpoint(self):
+        ro = self.make("reader", ["view"])
+        self.assertEqual(self.anon.get("/api/v1/targets", headers=self.h(ro)).status_code, 200)
+        r = self.anon.post("/api/v1/targets", json={"platform": "linux", "host": "x.example"}, headers=self.h(ro))
+        self.assertEqual(r.status_code, 403)
+        r = self.anon.post("/api/v1/scans", json={"platforms": ["linux"]}, headers=self.h(ro))
+        self.assertEqual(r.status_code, 403)
+
+    def test_add_target_list_and_duplicate(self):
+        r = self.anon.post("/api/v1/targets", json={"platform": "linux", "host": "LXPRGR06.me.uhlix.net", "label": "Rocky 10"},
+                           headers=self.h())
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.json()["host"], "lxprgr06.me.uhlix.net")
+        r = self.anon.post("/api/v1/targets", json={"platform": "linux", "host": "lxprgr06.me.uhlix.net"}, headers=self.h())
+        self.assertEqual(r.status_code, 409)
+        rows = self.anon.get("/api/v1/targets", headers=self.h()).json()
+        self.assertEqual([(t["platform"], t["host"], t["label"]) for t in rows], [("linux", "lxprgr06.me.uhlix.net", "Rocky 10")])
+        self.assertIn("lxprgr06.me.uhlix.net", self.c.get("/targets").text)
+
+    def test_bad_input_is_400(self):
+        for body in ({"platform": "mac", "host": "a"}, {"platform": "linux", "host": ""}, {"platform": "linux", "host": "a b;c"}):
+            self.assertEqual(self.anon.post("/api/v1/targets", json=body, headers=self.h()).status_code, 400, body)
+        r = self.anon.post("/api/v1/targets", content="not json", headers=self.h())
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.anon.post("/api/v1/scans", json={"platforms": ["mac"]}, headers=self.h()).status_code, 400)
+        self.assertEqual(self.anon.post("/api/v1/scans", json={}, headers=self.h()).status_code, 400)
+
+    def test_scan_and_status(self):
+        r = self.anon.post("/api/v1/scans", json={"platforms": ["linux"]}, headers=self.h())
+        self.assertEqual(r.status_code, 202)
+        sid = r.json()["id"]
+        r = self.anon.get("/api/v1/scans/%d" % sid, headers=self.h())
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["platforms"], ["linux"])
+        self.assertEqual(r.json()["requested_by"], "token:semaphore")
+        self.assertEqual(self.anon.get("/api/v1/scans/9999", headers=self.h()).status_code, 404)
+
+    def test_disabled_and_deleted_tokens_stop_working(self):
+        from securitas.db import ApiToken, select
+        with self.db.Session() as s:
+            tid = s.scalar(select(ApiToken.id))
+        self.c.post("/settings/tokens/%d" % tid, data={"csrf": csrf(self.c, "/settings/tokens"), "action": "disable"})
+        self.assertEqual(self.anon.get("/api/v1/targets", headers=self.h()).status_code, 401)
+        self.c.post("/settings/tokens/%d" % tid, data={"csrf": csrf(self.c, "/settings/tokens"), "action": "enable"})
+        self.assertEqual(self.anon.get("/api/v1/targets", headers=self.h()).status_code, 200)
+        self.c.post("/settings/tokens/%d" % tid, data={"csrf": csrf(self.c, "/settings/tokens"), "action": "delete"})
+        self.assertEqual(self.anon.get("/api/v1/targets", headers=self.h()).status_code, 200)   # not confirmed
+        self.c.post("/settings/tokens/%d" % tid, data={"csrf": csrf(self.c, "/settings/tokens"), "action": "delete", "confirm": "on"})
+        self.assertEqual(self.anon.get("/api/v1/targets", headers=self.h()).status_code, 401)
+
+    def test_api_calls_are_audited_with_the_token_name(self):
+        from securitas.db import AuditEvent, select
+        self.anon.post("/api/v1/targets", json={"platform": "linux", "host": "a.example"}, headers=self.h())
+        with self.db.Session() as s:
+            ev = s.scalars(select(AuditEvent).where(AuditEvent.action == "target.added")).all()
+        self.assertEqual([e.username for e in ev], ["token:semaphore"])
+
+    def test_target_form_still_needs_a_session_and_csrf(self):
+        self.assertEqual(self.anon.post("/targets", data={"platform": "linux", "host": "b.example"}, headers=self.h(),
+                                        follow_redirects=False).headers["location"], "/login")
+        r = self.c.post("/targets", data={"platform": "linux", "host": "b.example", "csrf": "wrong"}, follow_redirects=False)
+        self.assertIn("err=csrf", r.headers["location"])
+
+    def test_only_admins_manage_tokens(self):
+        for role in ("viewer", "operator"):
+            c = client(self.app)
+            with self.db.Session() as s, s.begin():
+                from securitas import auth
+                from securitas.db import User
+                s.add(User(username=role, display_name=role, source="local", password_hash=auth.hash_password(ADMIN_PW), role=role))
+            login(c, role, ADMIN_PW)
+            self.assertEqual(c.get("/settings/tokens").status_code, 403, role)
+
+    def test_cli_creates_a_working_token(self):
+        import io
+        import contextlib
+        import os
+        from unittest import mock
+        from securitas import __main__ as m
+        path = os.path.join(tempfile.mkdtemp(), "t.db")
+        with mock.patch.dict(os.environ, {"SECURITAS_DATABASE_URL": "sqlite:///" + path}):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                m.token_cli(["create", "--name", "cli", "--perms", "view,target.edit"])
+            tok = out.getvalue().strip()
+            self.assertTrue(tok.startswith("sec_"))
+            with self.assertRaises(SystemExit):
+                m.token_cli(["create", "--name", "bad", "--perms", "user.manage"])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                m.token_cli(["list"])
+            self.assertIn("cli", out.getvalue())
+            self.assertNotIn(tok, out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
 

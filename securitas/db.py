@@ -99,6 +99,19 @@ class Target(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(TZDateTime(), default=utcnow)
 
 
+class ApiToken(Base):
+    """A bearer token for /api/v1. Only the SHA-256 of the token is stored; the token is shown once, when it is made."""
+    __tablename__ = "api_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    perms: Mapped[list] = mapped_column(JSONType, default=list)    # a subset of auth.API_PERMS
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime.datetime] = mapped_column(TZDateTime(), default=utcnow)
+    last_used: Mapped[datetime.datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class Schedule(Base):
     __tablename__ = "schedules"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -396,5 +409,5 @@ def audit(s, user, ip, action, detail=""):
     s.add(AuditEvent(username=user or "", ip=ip or "", action=action, detail=detail[:4000]))
 
 
-__all__ = ["Database", "User", "Session", "LoginState", "RoleMapping", "Target", "Schedule", "Scan", "PlatformResult",
+__all__ = ["Database", "ApiToken", "User", "Session", "LoginState", "RoleMapping", "Target", "Schedule", "Scan", "PlatformResult",
            "ResultStats", "AuditEvent", "Setting", "Benchmark", "BenchmarkRule", "BenchmarkFile", "ComplianceSchedule", "ComplianceScan", "ComplianceResult", "ComplianceException", "CveException", "get_setting", "set_setting", "audit", "utcnow", "select", "func"]

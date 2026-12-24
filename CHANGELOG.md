@@ -4,6 +4,14 @@
 
 ### New
 
+- **API tokens and `/api/v1`.** Automation can now add hosts and start scans without a browser session.
+  Admins create tokens under **Settings > API tokens** (or with `python -m securitas token create --name NAME
+  --perms target.edit,scan.run` inside the pod, which is how the first one is made). A token carries only the
+  permissions it is given (`view`, `target.edit`, `scan.run`), never a role; only its hash is stored and it is shown
+  once. Calls use `Authorization: Bearer`, return JSON, ignore cookies (so no CSRF token is needed) and are in the
+  audit log as `token:<name>`. Endpoints: `GET /api/v1/targets`, `POST /api/v1/targets` (`platform`, `host`,
+  `label`; 201, or 409 when it exists), `POST /api/v1/scans` (`platforms`; scans every enabled target of those
+  platforms) and `GET /api/v1/scans/{id}`. The web forms are unchanged.
 - **CVE exceptions.** On a platform's report, **Exceptions** under a CVE has a drop-down per system, like the
   compliance rules: *No exception* or *SERVER EXCEPTION* with a required reason. A system is a **host** (Linux,
   Windows) or an **image with its tag** (Kubernetes, for example `postgres:16.14`), as the report names it. Admins
