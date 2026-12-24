@@ -39,7 +39,7 @@
         <td>{{ fmt(t.last_used) if t.last_used else "never" }}</td>
         <td>{{ "disabled" if t.disabled else "active" }}</td>
         <td>
-          <form method="post" action="/settings/tokens/{{ t.id }}" style="display:inline"><input type="hidden" name="csrf" value="{{ sess.csrf }}">
+          <form method="post" action="/settings/tokens/{{ t.id }}" style="display:flex;gap:8px;align-items:center;white-space:nowrap"><input type="hidden" name="csrf" value="{{ sess.csrf }}">
             <button class="btn" name="action" value="{{ 'enable' if t.disabled else 'disable' }}">{{ "Enable" if t.disabled else "Disable" }}</button>
             <label class="check"><input type="checkbox" name="confirm"> confirm</label>
             <button class="btn" name="action" value="delete">Delete</button>

@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.6.2 (unreleased)
+## 0.6.2 (2026-12-24)
+
+An API for automation, CVE exceptions, and a Help menu.
 
 ### New
 

@@ -7,8 +7,8 @@ ranks CVEs with the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/
 (KEV) catalog and [EPSS](https://www.first.org/epss/) scores, checks hosts against CIS benchmarks, keeps every
 scan in its history, and serves the results as web pages behind a sign-in, with an **Export to PDF** button.
 
-> **0.6.1** adds **Kubernetes compliance** (CIS Kubernetes Benchmark), **Alpine Linux** hosts and a **new look**.
-> Removing a target now keeps its past results. See the
+> **0.6.2** adds an **API** (`/api/v1`, with tokens) to add and remove hosts and start scans, **CVE exceptions**,
+> and a **Help** menu with an API reference. See the
 > [changelog](https://github.com/uhlix-net/securitas/blob/main/CHANGELOG.md).
 
 ## Features
@@ -22,6 +22,7 @@ scan in its history, and serves the results as web pages behind a sign-in, with 
   Windows Server. Linux and Windows are checked against
   [benchmark packages built from the official CIS documents](https://github.com/uhlix-net/securitas-benchmarks):
   per-host and per-test results, scores, score history, and exceptions (baseline or per server) with reasons.
+- **An API for automation:** bearer tokens with only the permissions you give them; add or remove hosts and start scans through `/api/v1`. See the Help menu.
 - **Run scans whenever you want**
   - Operators and admins can start a scan of any platform from the Scans page.
   - Each platform also has its own cron schedule, which admins and operators can change in the browser.
@@ -67,7 +68,7 @@ curl -fsS --cacert /path/ca.pem https://securitas.example.com/agent/install.sh |
 **Or by hand / with Ansible**, using the RPM from Securitas or from the [GitHub release](https://github.com/uhlix-net/securitas/releases):
 
 ```bash
-dnf install https://github.com/uhlix-net/securitas/releases/download/v0.6.1/securitas-agent-0.6.1-1.x86_64.rpm
+dnf install https://github.com/uhlix-net/securitas/releases/download/v0.6.2/securitas-agent-0.6.2-1.x86_64.rpm
 securitas-agent-setup --user svc-securitas --key 'ssh-ed25519 AAAA... securitas' --from 10.0.0.11,10.0.0.12
 ```
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/release-0.6.1.png" alt="Securitas: Vulnerabilities and Compliance for Kubernetes, Linux and Windows" width="100%">
+  <img src="docs/release-0.6.2.png" alt="Securitas: Vulnerabilities and Compliance for Kubernetes, Linux and Windows" width="100%">
 </p>
 
 # Securitas
@@ -41,7 +41,10 @@ serves the results as web pages with an **Export to PDF** button.
   there comes from the Helm values, so a plain Helm install still works unchanged.
 - **Home page and two sections.** *Home* sums up vulnerabilities and compliance with charts. The sidebar then
   has *Vulnerabilities* (summary, report, scans, schedules, sources) and *Compliance* (summary, report, scans,
-  schedules, benchmarks), then *Targets*, *Audit log*, *Settings* and *About*.
+  schedules, benchmarks), then *Targets*, *Audit log*, *Settings* and *Help*.
+- **An API for automation.** Admins create bearer tokens (Settings → API tokens) that carry only the permissions
+  they are given. With one, Ansible or Semaphore can add or remove a host and start a scan through `/api/v1`; every
+  call is in the audit log. The Help menu has the API reference.
 - **Transparent sources.** The Sources page (Vulnerabilities → Sources) explains every data source (CISA KEV, EPSS, Trivy, dnf
   advisories, Alpine secdb, NVD, Microsoft release data), when it was last fetched, what turning it off changes, and shows
   the exact script each scanner runs on a host. KEV and EPSS can be turned off; each platform can be
@@ -88,8 +91,10 @@ What's new in each version: [CHANGELOG.md](CHANGELOG.md). Upgrading? See the upg
 | Linux vulnerability report, with severity and OS filters | Compliance summary |
 | ![Per-host CIS rule results, dark mode](docs/screenshots/host-rules-dark.png) | ![CIS benchmark package details](docs/screenshots/benchmarks.png) |
 | Per-host CIS rule results (dark mode) | Benchmark package details |
+| ![API tokens for automation](docs/screenshots/api-tokens.png) | ![Help: API reference](docs/screenshots/help-api.png) |
+| Settings → API tokens | Help → API reference |
 
-The screenshots use made-up demo data (fictional hosts, images and CVE numbers; compliance results use the real
+The screenshots use made-up demo data (built by `tools/demo_instance.py`: fictional hosts, images and CVE numbers; compliance results use the real
 RHEL 9 CIS benchmark rules and sample Windows and Kubernetes rules, with random pass/fail).
 
 ## Roles
@@ -221,7 +226,7 @@ curl -fsS --cacert /path/ca.pem https://securitas.example.com/agent/install.sh |
 **Or by hand / with Ansible**, using the RPM from Securitas or from the [GitHub release](https://github.com/uhlix-net/securitas/releases):
 
 ```bash
-dnf install https://github.com/uhlix-net/securitas/releases/download/v0.6.1/securitas-agent-0.6.1-1.x86_64.rpm
+dnf install https://github.com/uhlix-net/securitas/releases/download/v0.6.2/securitas-agent-0.6.2-1.x86_64.rpm
 securitas-agent-setup --user svc-securitas --key 'ssh-ed25519 AAAA... securitas' --from 10.0.0.11,10.0.0.12
 ```
 
