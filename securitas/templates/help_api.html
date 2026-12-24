@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<section>
+  <h2>API reference</h2>
+  <p class="sub">Version 1. Base address <span class="mono">{{ base }}/api/v1</span>. For automation such as Ansible or Semaphore: add or remove hosts and start scans without a browser sign-in.</p>
+  <h3>Authentication</h3>
+  <p>Send a token in every request: <span class="mono">Authorization: Bearer &lt;token&gt;</span>. Cookies are ignored on <span class="mono">/api/v1</span>, so no CSRF token is needed. Requests and responses are JSON.</p>
+  <p>{% if can(user.role, "api.manage") %}Create tokens under <a href="/settings/tokens">Settings → API tokens</a>.{% else %}An administrator creates tokens under Settings → API tokens.{% endif %} The first one can be made inside the pod: <span class="mono">python -m securitas token create --name NAME --perms view,target.edit,scan.run</span> (also <span class="mono">list</span>, <span class="mono">disable</span>, <span class="mono">enable</span>, <span class="mono">delete</span>). A token is shown once and only its hash is stored.</p>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:160px">Permission</th><th>Lets the token</th></tr></thead>
+    <tbody>
+    {% for p, d in api_perms.items() %}<tr><td class="mono">{{ p }}</td><td>{{ d | capitalize }}{% if p == "target.edit" %} and remove them{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+  <p class="hint">A token is not a user: it has only the permissions it was given and cannot manage users, credentials or benchmarks. Every call is in the <span class="mono">Audit log</span> as <span class="mono">token:&lt;name&gt;</span>.</p>
+</section>
+<section>
+  <h2>Endpoints</h2>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:300px">Request</th><th style="width:110px">Permission</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">GET /api/v1/targets</td><td class="mono">view</td><td>200: a list of <span class="mono">{id, platform, host, label, enabled, host_key_recorded}</span>.</td></tr>
+      <tr><td class="mono">POST /api/v1/targets</td><td class="mono">target.edit</td><td>Body <span class="mono">{"platform": "linux", "host": "name.example.com", "label": "web"}</span> (<span class="mono">platform</span> is <span class="mono">linux</span> or <span class="mono">windows</span>; <span class="mono">label</span> is optional). 201 with the target; 409 if it already exists; 400 if a value is not valid. The host name is lower-cased.</td></tr>
+      <tr><td class="mono">DELETE /api/v1/targets/{platform}/{host}</td><td class="mono">target.edit</td><td>204. 404 if there is no such target. As on the Targets page, past scan results are kept and the host's server exceptions are deleted.</td></tr>
+      <tr><td class="mono">POST /api/v1/scans</td><td class="mono">scan.run</td><td>Body <span class="mono">{"platforms": ["linux"]}</span>. 202 with <span class="mono">{id, status, platforms}</span>. The scan covers every enabled target of those platforms (not one host), like <a href="/scans">Scans</a>. 400 if a platform is unknown or turned off.</td></tr>
+      <tr><td class="mono">GET /api/v1/scans/{id}</td><td class="mono">view</td><td>200: <span class="mono">{id, status, platforms, trigger, requested_by, created_at, started_at, finished_at, error}</span>. <span class="mono">status</span> is <span class="mono">queued</span>, <span class="mono">running</span>, <span class="mono">done</span>, <span class="mono">partial</span> or <span class="mono">failed</span>. 404 if there is no such scan.</td></tr>
+    </tbody></table></div>
+  <h3>Errors</h3>
+  <p>Errors are JSON, <span class="mono">{"error": "message"}</span>, with the status code: <span class="mono">400</span> bad request, <span class="mono">401</span> no token, an invalid token or a disabled one, <span class="mono">403</span> the token lacks the permission, <span class="mono">404</span> not found, <span class="mono">409</span> already exists.</p>
+</section>
+<section>
+  <h2>Examples</h2>
+<pre class="log">export TOKEN=...   # from Settings → API tokens
+
+# add a host, then scan Linux
+curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"platform":"linux","host":"host.example.com","label":"web"}' {{ base }}/api/v1/targets
+curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"platforms":["linux"]}' {{ base }}/api/v1/scans
+
+# scan status
+curl -H "Authorization: Bearer $TOKEN" {{ base }}/api/v1/scans/12
+
+# list, and remove a host
+curl -H "Authorization: Bearer $TOKEN" {{ base }}/api/v1/targets
+curl -X DELETE -H "Authorization: Bearer $TOKEN" {{ base }}/api/v1/targets/linux/host.example.com</pre>
+  <p class="hint">If the certificate is signed by a private CA, give curl the CA file with <span class="mono">--cacert</span>. A host's SSH key is recorded on its first scan; the host needs the Securitas scan account first (see <a href="/settings/agent">Settings → Agent</a> or the project's README).</p>
+</section>
+{% endblock %}

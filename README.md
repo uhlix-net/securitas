@@ -253,6 +253,7 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"platforms":["linux"]}' https://securitas.example.com/api/v1/scans                                          # 202 {"id": 12, ...}
 curl -H "Authorization: Bearer $TOKEN" https://securitas.example.com/api/v1/scans/12                               # status
 curl -H "Authorization: Bearer $TOKEN" https://securitas.example.com/api/v1/targets                                # list
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://securitas.example.com/api/v1/targets/linux/host.example.com  # remove (204, or 404)
 ```
 
 A scan covers every enabled target of the platforms you name, as on the Scans page.

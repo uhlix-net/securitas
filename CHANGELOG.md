@@ -10,7 +10,8 @@
   permissions it is given (`view`, `target.edit`, `scan.run`), never a role; only its hash is stored and it is shown
   once. Calls use `Authorization: Bearer`, return JSON, ignore cookies (so no CSRF token is needed) and are in the
   audit log as `token:<name>`. Endpoints: `GET /api/v1/targets`, `POST /api/v1/targets` (`platform`, `host`,
-  `label`; 201, or 409 when it exists), `POST /api/v1/scans` (`platforms`; scans every enabled target of those
+  `label`; 201, or 409 when it exists), `DELETE /api/v1/targets/{platform}/{host}` (204, or 404; like the Targets
+  page, it keeps past results and deletes the host's server exceptions), `POST /api/v1/scans` (`platforms`; scans every enabled target of those
   platforms) and `GET /api/v1/scans/{id}`. The web forms are unchanged.
 - **CVE exceptions.** On a platform's report, **Exceptions** under a CVE has a drop-down per system, like the
   compliance rules: *No exception* or *SERVER EXCEPTION* with a required reason. A system is a **host** (Linux,

@@ -1515,6 +1515,19 @@ class ApiTokens(unittest.TestCase):
         self.assertEqual([(t["platform"], t["host"], t["label"]) for t in rows], [("linux", "lxprgr06.me.uhlix.net", "Rocky 10")])
         self.assertIn("lxprgr06.me.uhlix.net", self.c.get("/targets").text)
 
+    def test_delete_target(self):
+        self.anon.post("/api/v1/targets", json={"platform": "linux", "host": "gone.example"}, headers=self.h())
+        ro = self.make("reader", ["view"])
+        self.assertEqual(self.anon.delete("/api/v1/targets/linux/gone.example", headers=self.h(ro)).status_code, 403)
+        self.assertEqual(self.anon.delete("/api/v1/targets/linux/gone.example").status_code, 401)
+        self.assertEqual(self.anon.delete("/api/v1/targets/linux/GONE.example", headers=self.h()).status_code, 204)
+        self.assertEqual(self.anon.delete("/api/v1/targets/linux/gone.example", headers=self.h()).status_code, 404)
+        self.assertEqual(self.anon.get("/api/v1/targets", headers=self.h()).json(), [])
+        from securitas.db import AuditEvent, select
+        with self.db.Session() as s:
+            ev = s.scalars(select(AuditEvent).where(AuditEvent.action == "target.deleted")).all()
+        self.assertEqual([e.username for e in ev], ["token:semaphore"])
+
     def test_bad_input_is_400(self):
         for body in ({"platform": "mac", "host": "a"}, {"platform": "linux", "host": ""}, {"platform": "linux", "host": "a b;c"}):
             self.assertEqual(self.anon.post("/api/v1/targets", json=body, headers=self.h()).status_code, 400, body)
@@ -1857,7 +1870,7 @@ class Menus(unittest.TestCase):
         self.assertIn('<a href="/">Home</a>', page)
         self.assertLess(page.index('>Home</a>'), page.index('>Vulnerabilities</a>'))        # Home left of Vulnerabilities
         self.assertIn('<a href="/vulnerabilities" class="on">Vulnerabilities</a>', page)
-        self.assertIn('<a href="/about">About</a>', page)
+        self.assertIn('<a href="/help">Help</a>', page)
         self.assertIn('<a href="/compliance">Compliance</a>', page)
         self.assertIn('<a href="/report" class="on">Report</a>', page)
         for href in ("/scans", "/vulnerabilities/sources"):
@@ -2156,10 +2169,21 @@ class ComplianceScans(unittest.TestCase):
         self.assertIn("Compliance over time", self.c.get("/compliance").text)
         self.assertIn('id="pie-cr-linux"', home)
         self.assertIn("50.0%", home)
-        about = no_icons(self.c.get("/about").text)
+        about = no_icons(self.c.get("/help").text)
         self.assertIn("About Securitas", about)
-        self.assertIn('<a href="/about" class="on">About</a>', about)
+        self.assertIn('<a href="/help" class="on">Help</a>', about)
+        self.assertIn('<a href="/help" class="on">About</a>', about)           # the tabs: About is on, API reference is not
+        self.assertIn('<a href="/help/api">API reference</a>', about)
         self.assertIn("Apache License 2.0", about)
+        ref = no_icons(self.c.get("/help/api").text)
+        self.assertIn('<a href="/help/api" class="on">API reference</a>', ref)
+        self.assertIn('<a href="/help">About</a>', ref)
+        self.assertIn("/api/v1/targets", ref)
+        self.assertEqual(self.c.get("/about", follow_redirects=False).headers["location"], "/help")
+        self.assertEqual(self.anon_help().status_code, 303)
+
+    def anon_help(self):
+        return client(self.app).get("/help/api", follow_redirects=False)
 
     def test_result_survives_benchmark_removal(self):
         cid = self.run_scan()

@@ -398,6 +398,21 @@ def create_app(cfg, db, jobs):
             out = target_json(t)
         return JSONResponse(out, status_code=201, headers=HEADERS)
 
+    @api.delete("/api/v1/targets/{platform}/{host}")
+    def api_target_delete(request: Request, platform: str, host: str, tok=Depends(api_token("target.edit"))):
+        """Removes a target like the Targets page does: its past scan results are kept, its server exceptions are deleted."""
+        platform, host = platform.strip().lower(), host.strip().lower()
+        with db.Session() as s, s.begin():
+            t = s.scalar(select(Target).where(Target.platform == platform, Target.host == host))
+            if t is None:
+                raise HTTPException(404, "There is no %s target %s." % (platform, host))
+            exceptions = purge.delete_exceptions(s, t.platform, t.host)
+            api_audit(s, request, "target.deleted",
+                      "%s %s (removed %d server exceptions; history kept)" % (t.platform, t.host, exceptions))
+            s.delete(t)
+        jobs.clear_cache()
+        return Response(status_code=204, headers=HEADERS)
+
     @api.post("/api/v1/scans")
     async def api_scan_run(request: Request, tok=Depends(api_token("scan.run"))):
         """Starts a vulnerability scan of whole platforms (every enabled target of each), like the Scans page."""
@@ -1197,6 +1212,7 @@ def create_app(cfg, db, jobs):
     # Top-level sections and their pages: (path, label, permission). Vulnerability scans and reports keep their
     # old addresses (/, /report, /scans) so bookmarks and PDF links still work.
     a.env.globals["SECTIONS"] = {
+        "help": [("/help", "About", "view"), ("/help/api", "API reference", "view")],
         "vulnerabilities": [("/vulnerabilities", "Summary", "view"), ("/report", "Report", "view"), ("/scans", "Scans", "view"),
                             ("/vulnerabilities/exceptions", "Exceptions", "view"),
                             ("/vulnerabilities/schedules", "Schedules", "schedule.edit"),
@@ -2158,15 +2174,25 @@ def create_app(cfg, db, jobs):
     def pdf_progress_js(request: Request, user=Depends(V)):
         return Response(PDF_PROGRESS_JS, media_type="application/javascript; charset=utf-8", headers=HEADERS)
 
-    @api.get("/about")
+    @api.get("/about", include_in_schema=False)
+    def about_old():
+        return RedirectResponse("/help", status_code=301, headers=HEADERS)
+
+    @api.get("/help")
     def about(request: Request, user=Depends(any_user)):
         eff = a.eff()
         with db.Session() as s:
             nb = s.scalar(select(func.count(Benchmark.id)))
-        return a.page(request, "about.html", {"user": user, "sess": request.state.sess, "title": "About",
+        return a.page(request, "about.html", {"user": user, "sess": request.state.sess, "title": "Help",
                                               "db_kind": db.engine.dialect.name, "nbench": nb,
                                               "platforms_on": [p for p in PLATFORMS if eff.platform_on(p)],
                                               "checkers": [p for p in PLATFORMS if p in jobs.compliance_scanners]})
+
+    @api.get("/help/api")
+    def help_api(request: Request, user=Depends(any_user)):
+        base = (cfg.base_url or str(request.base_url)).rstrip("/")
+        return a.page(request, "help_api.html", {"user": user, "sess": request.state.sess, "title": "Help", "base": base,
+                                                 "api_perms": auth.API_PERMS})
 
     @api.get("/compliance/schedules")
     def compliance_schedules(request: Request, user=Depends(a.need("schedule.edit"))):
