@@ -1515,6 +1515,19 @@ class ApiTokens(unittest.TestCase):
         self.assertEqual([(t["platform"], t["host"], t["label"]) for t in rows], [("linux", "lxprgr06.me.uhlix.net", "Rocky 10")])
         self.assertIn("lxprgr06.me.uhlix.net", self.c.get("/targets").text)
 
+    def test_delete_target(self):
+        self.anon.post("/api/v1/targets", json={"platform": "linux", "host": "gone.example"}, headers=self.h())
+        ro = self.make("reader", ["view"])
+        self.assertEqual(self.anon.delete("/api/v1/targets/linux/gone.example", headers=self.h(ro)).status_code, 403)
+        self.assertEqual(self.anon.delete("/api/v1/targets/linux/gone.example").status_code, 401)
+        self.assertEqual(self.anon.delete("/api/v1/targets/linux/GONE.example", headers=self.h()).status_code, 204)
+        self.assertEqual(self.anon.delete("/api/v1/targets/linux/gone.example", headers=self.h()).status_code, 404)
+        self.assertEqual(self.anon.get("/api/v1/targets", headers=self.h()).json(), [])
+        from securitas.db import AuditEvent, select
+        with self.db.Session() as s:
+            ev = s.scalars(select(AuditEvent).where(AuditEvent.action == "target.deleted")).all()
+        self.assertEqual([e.username for e in ev], ["token:semaphore"])
+
     def test_bad_input_is_400(self):
         for body in ({"platform": "mac", "host": "a"}, {"platform": "linux", "host": ""}, {"platform": "linux", "host": "a b;c"}):
             self.assertEqual(self.anon.post("/api/v1/targets", json=body, headers=self.h()).status_code, 400, body)

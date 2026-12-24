@@ -398,6 +398,21 @@ def create_app(cfg, db, jobs):
             out = target_json(t)
         return JSONResponse(out, status_code=201, headers=HEADERS)
 
+    @api.delete("/api/v1/targets/{platform}/{host}")
+    def api_target_delete(request: Request, platform: str, host: str, tok=Depends(api_token("target.edit"))):
+        """Removes a target like the Targets page does: its past scan results are kept, its server exceptions are deleted."""
+        platform, host = platform.strip().lower(), host.strip().lower()
+        with db.Session() as s, s.begin():
+            t = s.scalar(select(Target).where(Target.platform == platform, Target.host == host))
+            if t is None:
+                raise HTTPException(404, "There is no %s target %s." % (platform, host))
+            exceptions = purge.delete_exceptions(s, t.platform, t.host)
+            api_audit(s, request, "target.deleted",
+                      "%s %s (removed %d server exceptions; history kept)" % (t.platform, t.host, exceptions))
+            s.delete(t)
+        jobs.clear_cache()
+        return Response(status_code=204, headers=HEADERS)
+
     @api.post("/api/v1/scans")
     async def api_scan_run(request: Request, tok=Depends(api_token("scan.run"))):
         """Starts a vulnerability scan of whole platforms (every enabled target of each), like the Scans page."""
