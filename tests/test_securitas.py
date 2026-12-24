@@ -1870,7 +1870,7 @@ class Menus(unittest.TestCase):
         self.assertIn('<a href="/">Home</a>', page)
         self.assertLess(page.index('>Home</a>'), page.index('>Vulnerabilities</a>'))        # Home left of Vulnerabilities
         self.assertIn('<a href="/vulnerabilities" class="on">Vulnerabilities</a>', page)
-        self.assertIn('<a href="/about">About</a>', page)
+        self.assertIn('<a href="/help">Help</a>', page)
         self.assertIn('<a href="/compliance">Compliance</a>', page)
         self.assertIn('<a href="/report" class="on">Report</a>', page)
         for href in ("/scans", "/vulnerabilities/sources"):
@@ -2169,10 +2169,21 @@ class ComplianceScans(unittest.TestCase):
         self.assertIn("Compliance over time", self.c.get("/compliance").text)
         self.assertIn('id="pie-cr-linux"', home)
         self.assertIn("50.0%", home)
-        about = no_icons(self.c.get("/about").text)
+        about = no_icons(self.c.get("/help").text)
         self.assertIn("About Securitas", about)
-        self.assertIn('<a href="/about" class="on">About</a>', about)
+        self.assertIn('<a href="/help" class="on">Help</a>', about)
+        self.assertIn('<a href="/help" class="on">About</a>', about)           # the tabs: About is on, API reference is not
+        self.assertIn('<a href="/help/api">API reference</a>', about)
         self.assertIn("Apache License 2.0", about)
+        ref = no_icons(self.c.get("/help/api").text)
+        self.assertIn('<a href="/help/api" class="on">API reference</a>', ref)
+        self.assertIn('<a href="/help">About</a>', ref)
+        self.assertIn("/api/v1/targets", ref)
+        self.assertEqual(self.c.get("/about", follow_redirects=False).headers["location"], "/help")
+        self.assertEqual(self.anon_help().status_code, 303)
+
+    def anon_help(self):
+        return client(self.app).get("/help/api", follow_redirects=False)
 
     def test_result_survives_benchmark_removal(self):
         cid = self.run_scan()
