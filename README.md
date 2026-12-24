@@ -235,6 +235,28 @@ deletes both. Every host runs exactly the same content, so there is no drift bet
 controls Securitas decides what the checks run as root on these hosts, as with Semaphore or a credentialed
 Tenable scan; protect Securitas's admin accounts and SSH key accordingly.
 
+### API
+
+Automation (Ansible, Semaphore) can add hosts and start scans through `/api/v1`, with a bearer token instead of a
+sign-in. Create one under **Settings > API tokens**, or, for the first token, inside the pod:
+
+```bash
+kubectl -n securitas exec deploy/securitas -- python -m securitas token create --name semaphore --perms view,target.edit,scan.run
+```
+
+The token is printed once; only its hash is stored. It has just the permissions you list and nothing else.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"platform":"linux","host":"host.example.com","label":"web"}' https://securitas.example.com/api/v1/targets   # 201, or 409 if it exists
+curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"platforms":["linux"]}' https://securitas.example.com/api/v1/scans                                          # 202 {"id": 12, ...}
+curl -H "Authorization: Bearer $TOKEN" https://securitas.example.com/api/v1/scans/12                               # status
+curl -H "Authorization: Bearer $TOKEN" https://securitas.example.com/api/v1/targets                                # list
+```
+
+A scan covers every enabled target of the platforms you name, as on the Scans page.
+
 ### Linux scans
 
 Create a user on each host that can log in with an SSH key. It needs no sudo. Paste the private key in
