@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.3 (2026-12-31)
+
+A much smaller set of known vulnerabilities in the image. No changes to the application.
+
+### Changed
+
+- **The image is now built on Alpine** (`python:3.12.16-alpine3.24`, was `python:3.12.16-slim-trixie`). A Trivy
+  scan finds 4 CVEs, down from 173. PDF export, the Linux agent download and the user ID (10001) are unchanged.
+- If you build your own image on top of this one, use `apk` instead of `apt-get`.
+
 ## 0.6.2 (2026-12-24)
 
 An API for automation, CVE exceptions, and a Help menu.
