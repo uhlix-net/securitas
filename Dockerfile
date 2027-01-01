@@ -19,7 +19,7 @@ RUN curl -fsSL -o goss.tar.gz "https://github.com/goss-org/goss/releases/downloa
       --define "_binary_payload w9.gzdio" securitas-agent.spec \
  && mkdir /out && cp rpm/RPMS/x86_64/securitas-agent-*.rpm /out/
 
-FROM python:3.12.16-slim-trixie
+FROM python:3.12.16-alpine3.24
 
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="securitas" \
@@ -33,11 +33,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     SECURITAS_VERSION=${VERSION} SECURITAS_DATA_DIR=/data
 
 # Pango and HarfBuzz for WeasyPrint; DejaVu fonts so PDFs render the same everywhere.
-# apt-get upgrade picks up security fixes released after the base image was built.
-RUN apt-get update \
- && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core \
- && rm -rf /var/lib/apt/lists/*
+# apk upgrade picks up security fixes released after the base image was built.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache pango harfbuzz-subset fontconfig font-dejavu
 
 WORKDIR /app
 COPY requirements.txt .
@@ -46,7 +44,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 COPY securitas ./securitas
 COPY --from=agent /out/ ./agent/
 
-RUN useradd --uid 10001 --user-group --no-create-home --home-dir /tmp securitas \
+RUN addgroup -g 10001 securitas && adduser -u 10001 -G securitas -H -D -h /tmp securitas \
  && mkdir -p /data && chown 10001:10001 /data
 USER 10001:10001
 EXPOSE 8080
