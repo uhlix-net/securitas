@@ -45,6 +45,14 @@ spec:
           env:
             - {name: SECURITAS_TITLE, value: {{ .Values.config.title | quote }}}
             - {name: SECURITAS_CLUSTER_NAME, value: {{ .Values.config.clusterName | quote }}}
+            {{- if .Values.config.extraClusters }}
+            {{- $list := list }}
+            {{- range $i, $c := .Values.config.extraClusters }}
+            {{- $dir := printf "/etc/securitas/clusters/%d" $i }}
+            {{- $list = append $list (dict "name" (required "config.extraClusters[].name is required" $c.name) "api_url" (required "config.extraClusters[].apiUrl is required" $c.apiUrl) "token_file" (printf "%s/token" $dir) "ca_file" (printf "%s/ca.crt" $dir)) }}
+            {{- end }}
+            - {name: SECURITAS_EXTRA_CLUSTERS, value: {{ toJson $list | quote }}}
+            {{- end }}
             - {name: SECURITAS_EPSS_MIN, value: {{ .Values.config.epssMin | quote }}}
             - {name: SECURITAS_NAMESPACES, value: {{ join "," .Values.config.namespaces | quote }}}
             - {name: SECURITAS_PAPER, value: {{ .Values.config.paper | quote }}}
@@ -173,6 +181,9 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
+            {{- range $i, $c := .Values.config.extraClusters }}
+            - {name: cluster-{{ $i }}, mountPath: /etc/securitas/clusters/{{ $i }}, readOnly: true}
+            {{- end }}
             {{- if .Values.extraPlatforms.configMap }}
             - {name: extra, mountPath: /extra, readOnly: true}
             {{- end }}
@@ -191,6 +202,12 @@ spec:
           emptyDir: {sizeLimit: 512Mi}
         - name: tmp
           emptyDir: {sizeLimit: 128Mi}
+        {{- range $i, $c := .Values.config.extraClusters }}
+        - name: cluster-{{ $i }}
+          secret:
+            secretName: {{ required "config.extraClusters[].secretName is required" $c.secretName }}
+            defaultMode: 0440
+        {{- end }}
         {{- if .Values.extraPlatforms.configMap }}
         - name: extra
           configMap: {name: {{ .Values.extraPlatforms.configMap }}}

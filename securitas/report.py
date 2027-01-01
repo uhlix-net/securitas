@@ -110,6 +110,8 @@ def build_platform(raw, rk):
                "status": f.get("status", "Open")}
         if f.get("cluster"):
             row["cluster"] = f["cluster"]
+        if f.get("where"):
+            row["where"] = f["where"]           # {cluster: [images]}, when more than one cluster is read
         rows.append(rk.enrich(row))
     rows.sort(key=lambda r: (0 if r["priority"] else 1,) + Ranker.order(r))
     totals = dict(raw.get("totals", {}))
@@ -302,19 +304,22 @@ def vuln_ids(reports):
 
 
 def kubernetes_raw(reports, cluster_name=""):
-    findings = collections.defaultdict(dict)   # image -> {(id, package): vulnerability}
-    where = collections.defaultdict(set)        # image -> namespaces
+    own = cluster_name or "cluster"
+    findings = collections.defaultdict(dict)   # (cluster, image) -> {(id, package): vulnerability}
+    where = collections.defaultdict(set)        # (cluster, image) -> namespaces
     for rep in reports:
-        img = image_name(rep)
-        where[img].add((rep.get("metadata") or {}).get("namespace", ""))
+        key = (rep.get("_cluster") or own, image_name(rep))
+        where[key].add((rep.get("metadata") or {}).get("namespace", ""))
         for v in (rep.get("report") or {}).get("vulnerabilities") or []:
             if v.get("vulnerabilityID"):
-                findings[img][(v["vulnerabilityID"], v.get("resource", ""))] = v
+                findings[key][(v["vulnerabilityID"], v.get("resource", ""))] = v
+    clusters = sorted({c for c, _ in where}, key=lambda c: (c != own, c)) or [own]
 
     systems, cves = [], {}
-    for img in where:
-        vs = findings.get(img, {})
-        systems.append({"cluster": cluster_name or "cluster", "name": img, "namespaces": ", ".join(sorted(n for n in where[img] if n)),
+    for key in where:
+        cluster, img = key
+        vs = findings.get(key, {})
+        systems.append({"cluster": cluster, "name": img, "namespaces": ", ".join(sorted(n for n in where[key] if n)),
                         "critical": sum(v.get("severity") == "CRITICAL" for v in vs.values()),
                         "high": sum(v.get("severity") == "HIGH" for v in vs.values()),
                         "status": "Open", "_cves": sorted({c for (c, _) in vs})})
@@ -322,26 +327,31 @@ def kubernetes_raw(reports, cluster_name=""):
             row = cves.get(c)
             if row is None:
                 row = cves[c] = {"cve": c, "title": v.get("title") or (v.get("description") or "")[:160],
-                                 "severity": "UNKNOWN", "systems": set(), "packages": set(), "fixes": set()}
+                                 "severity": "UNKNOWN", "where": collections.defaultdict(set), "packages": set(),
+                                 "fixes": set()}
             if v.get("severity") and SEV_RANK.get(v["severity"], 5) < SEV_RANK.get(row["severity"], 5):
                 row["severity"] = v["severity"]
-            row["systems"].add(img)
+            row["where"][cluster].add(img)
             row["packages"].add(pkg)
             if v.get("fixedVersion"):
                 row["fixes"].add(v["fixedVersion"])
     out = []
     for row in cves.values():
         pk, fx = sorted(row.pop("packages")), sorted(row.pop("fixes"))
-        row["systems"] = sorted(row["systems"])
+        found = row.pop("where")
+        row["systems"] = sorted(set().union(*found.values()))
         row["component"] = ", ".join(pk[:4]) + (" …" if len(pk) > 4 else "")
         row["fix"] = ("Update the image (package fixed in " + ", ".join(fx)[:80] + ")") if fx else "No fix published"
         row["status"] = "Open"
-        row["cluster"] = cluster_name or "cluster"
+        row["cluster"] = ", ".join(c for c in clusters if c in found)
+        if len(clusters) > 1:
+            row["where"] = {c: sorted(v) for c, v in found.items()}
         out.append(row)
     return {
         "id": "kubernetes",
         "title": "Kubernetes",
-        "subtitle": (cluster_name + ": " if cluster_name else "") + "container images, scanned by Trivy Operator",
+        "subtitle": (", ".join(clusters) + ": " if cluster_name or len(clusters) > 1 else "")
+                    + "container images, scanned by Trivy Operator",
         "totals": {"Images scanned": len(where), "Distinct vulnerabilities": len(cves),
                    "Critical findings": sum(v.get("severity") == "CRITICAL" for vs in findings.values() for v in vs.values())},
         "systems_caption": "Images with a critical finding or a priority CVE",
@@ -412,7 +422,8 @@ def model(cfg, sections, sources, warnings, generated=None, label=""):
         pass
     return {
         "title": cfg.title,
-        "cluster_name": cfg.cluster_name,
+        "cluster_name": ", ".join([cfg.cluster_name] + [c["name"] for c in getattr(cfg, "extra_clusters", [])])
+                        if cfg.cluster_name else "",
         "label": label,
         "generated": now.strftime("%Y-%m-%d %H:%M %Z"),
         "date": now.strftime("%Y-%m-%d"),

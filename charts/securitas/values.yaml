@@ -18,6 +18,10 @@ config:
   epssMin: 0.10
   # Namespaces to read Trivy reports from. Empty = all namespaces (cluster-wide read access to VulnerabilityReports).
   namespaces: []
+  # Other clusters whose Trivy reports are read too (contrib/kubernetes/securitas-reader.yaml). Each Secret, in the
+  # release namespace, holds the reader's token (key "token") and that cluster's CA certificate (key "ca.crt"):
+  #   - {name: k3s test, apiUrl: "https://10.0.0.10:6443", secretName: securitas-cluster-test}
+  extraClusters: []
   # PDF page size: letter or A4
   paper: letter
   # Time zone for schedules and the times shown on the pages (IANA name, e.g. America/New_York)

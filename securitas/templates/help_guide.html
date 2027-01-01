@@ -94,10 +94,19 @@ kubectl -n &lt;namespace&gt; delete vulnerabilityreport &lt;name&gt;
 kubectl -n trivy-system rollout restart deployment/trivy-operator</pre>
   <h3>Good to know</h3>
   <ul>
-    <li>Securitas reads <strong>one cluster: the one it runs in</strong>. Trivy Operator on another cluster does not appear here.</li>
+    <li>Securitas reads the cluster it runs in, and any other cluster listed in the Helm value <span class="mono">config.extraClusters</span> (see below). A report filter shows one cluster at a time.</li>
     <li>If <span class="mono">config.namespaces</span> is set in the Helm values, only those namespaces are read.</li>
     <li>Images of workloads scaled to zero, old ReplicaSets and CronJobs can still be listed until those objects are deleted.</li>
-    <li>Kubernetes compliance uses Trivy Operator's configuration audit and RBAC reports. Those scanners must be on, with <span class="mono">trivyOperator.reportRecordFailedChecksOnly: "false"</span>.</li>
+    <li>Accepting a CVE on an image applies to that image on every cluster.</li>
+    <li>Kubernetes compliance covers only the cluster Securitas runs in, and uses Trivy Operator's configuration audit and RBAC reports. Those scanners must be on, with <span class="mono">trivyOperator.reportRecordFailedChecksOnly: "false"</span>.</li>
   </ul>
+  <h3>Adding another cluster</h3>
+  <ol>
+    <li>Install Trivy Operator on the other cluster.</li>
+    <li>There, apply <a href="https://github.com/uhlix-net/securitas/blob/main/contrib/kubernetes/securitas-reader.yaml" rel="noopener noreferrer">securitas-reader.yaml</a>: a service account that can only get and list vulnerability reports.</li>
+    <li>On this cluster, store its token and CA certificate in a Secret (keys <span class="mono">token</span> and <span class="mono">ca.crt</span>) in the Securitas namespace.</li>
+    <li>Add the cluster to <span class="mono">config.extraClusters</span> with a name, its API address and that Secret, then upgrade the release.</li>
+  </ol>
+  <p>If one cluster cannot be read, the scan is marked <em>partial</em>, says which, and lists the others.</p>
 </section>
 {% endblock %}

@@ -572,9 +572,14 @@ class Jobs:
                 t.host_key = key
 
     def _scan_kubernetes(self, say):
-        reports = k8s.list_reports(self.settings.effective())
-        say("kubernetes: %d vulnerability reports" % len(reports))
-        return report.kubernetes_raw(reports, self.cfg.cluster_name)
+        cfg = self.settings.effective()
+        reports, warnings = k8s.list_all_reports(cfg, say)
+        raw = report.kubernetes_raw(reports, self.cfg.cluster_name)
+        if warnings:
+            for w in warnings:
+                say("kubernetes: " + w)
+            raw["warnings"], raw["failed"] = warnings, len(warnings)
+        return raw
 
     def _scan_linux(self, say):
         t = self._targets("linux")

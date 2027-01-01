@@ -10,12 +10,13 @@ import unittest
 import urllib.parse
 import warnings
 import datetime
+from unittest import mock
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from securitas import auth, charts, feeds, render, report, scan_linux, scan_windows  # noqa: E402
-from securitas.config import Config, LdapConfig, OidcConfig  # noqa: E402
+from securitas import auth, charts, feeds, k8s, render, report, scan_linux, scan_windows  # noqa: E402
+from securitas.config import Config, LdapConfig, OidcConfig, parse_clusters  # noqa: E402
 from securitas.db import ComplianceException, ComplianceResult, CveException, ComplianceScan, PlatformResult, ResultStats, Scan, Target, func, select, utcnow  # noqa: E402
 
 
@@ -118,6 +119,52 @@ CVE-2099-1000 Important/Sec. openssl-1:3.2.2-6.el9_5.x86_64
 CVE-2099-0002 Critical/Sec.  kernel-5.14.0-570.el9.x86_64
 ##END
 """
+
+
+class MultiCluster(unittest.TestCase):
+    def reports(self):
+        return [dict(r, _cluster="prod") for r in REPORTS] + [
+            dict(rep("web", "library/app", "1.0", [vuln("CVE-2099-0001", "CRITICAL", "libfoo", "1.2")]), _cluster="dev"),
+            dict(rep("web", "library/devonly", "1", [vuln("CVE-2099-0009", "CRITICAL", "libdev")]), _cluster="dev")]
+
+    def test_rows_and_filter(self):
+        sec = report.build_platform(report.kubernetes_raw(self.reports(), "prod"), ranker())
+        rows = {r["cve"]: r for r in sec["cves"]}
+        self.assertEqual(rows["CVE-2099-0001"]["cluster"], "prod, dev")
+        self.assertEqual(rows["CVE-2099-0009"]["cluster"], "dev")
+        self.assertEqual(sec["totals"]["Images scanned"], 5)            # the same image counts once per cluster
+        self.assertEqual(render.cluster_choices({"platforms": [sec]}), ["dev", "prod"])
+        view = render.parse_view({"cluster": ["dev"]})
+        dev = {r["cve"]: r for r in render.filtered(sec, view)}
+        self.assertEqual(sorted(dev), ["CVE-2099-0001", "CVE-2099-0009"])
+        self.assertEqual(dev["CVE-2099-0001"]["cluster"], "dev")
+        self.assertIn("cluster=dev", render.view_query(view))
+        m = report.model(Config(cluster_name="prod"), [sec], {"kev": "k", "epss": "e"}, [])
+        self.assertIn('name="cluster" value="dev" checked', render.filter_form(view, "/report/kubernetes", m))
+        body = render.report_body(dict(m), view)
+        self.assertIn("library/devonly:1", body)
+        self.assertNotIn("ghcr.io/team/tool:2.3", body)
+        self.assertIn("filtered by cluster", body)
+
+    def test_one_cluster_has_no_filter(self):
+        sec = report.build_platform(report.kubernetes_raw(REPORTS, "prod"), ranker())
+        self.assertEqual(render.cluster_choices({"platforms": [sec]}), [])
+
+    def test_unreadable_cluster_is_a_warning(self):
+        cfg = Config(cluster_name="prod", extra_clusters=[{"name": "dev", "api_url": "https://dev:6443",
+                                                          "token_file": "/nonexistent", "ca_file": "/nonexistent"}])
+        with mock.patch.object(k8s, "list_reports", return_value=REPORTS):
+            reports, warnings = k8s.list_all_reports(cfg)
+        self.assertEqual({r["_cluster"] for r in reports}, {"prod"})
+        self.assertIn("Cluster dev could not be read", warnings[0])
+        with mock.patch.object(k8s, "list_reports", side_effect=RuntimeError("down")):
+            self.assertRaises(RuntimeError, k8s.list_all_reports, cfg)
+
+    def test_cluster_settings_are_checked(self):
+        good = {"name": "dev", "api_url": "https://dev:6443", "token_file": "/t", "ca_file": "/c"}
+        self.assertEqual(parse_clusters(json.dumps([good]), "prod"), [good])
+        for bad in (dict(good, api_url="http://dev:6443"), dict(good, name="prod"), dict(good, token_file="")):
+            self.assertRaises(SystemExit, parse_clusters, json.dumps([bad]), "prod")
 
 
 class Severity(unittest.TestCase):

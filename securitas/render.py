@@ -62,6 +62,10 @@ def _systems(p, view=None):
     hosts = host_filter(p, view or {})
     systems = p["systems"] if hosts is None else [x for x in p["systems"] if x.get("name") in hosts]
     caption = p["systems_caption"] + ("" if hosts is None else " (%d of %d, filtered by OS)" % (len(systems), len(p["systems"])))
+    chosen = cluster_filter(p, view or {})
+    if chosen is not None:
+        systems = [x for x in systems if x.get("cluster") in chosen]
+        caption = "%s (%d of %d, filtered by cluster)" % (p["systems_caption"], len(systems), len(p["systems"]))
     head = "".join('<th%s>%s</th>' % (' class="n"' if c.get("type") in ("num", "hot") else "", e(c.get("label", c["key"]))) for c in cols)
     rows = "\n".join("<tr>%s</tr>" % "".join(_cell(s.get(c["key"], ""), c.get("type", "text")) for c in cols) for s in systems)
     if not rows:
@@ -115,6 +119,18 @@ def host_filter(p, view):
     return keep
 
 
+def cluster_choices(model):
+    """The cluster names in the Kubernetes section, when there is more than one."""
+    names = {x.get("cluster") for p in model.get("platforms", []) if p["id"] == "kubernetes" for x in p.get("systems", [])}
+    names.discard(None)
+    return sorted(names) if len(names) > 1 else []
+
+
+def cluster_filter(p, view):
+    """The chosen clusters, or None when no cluster filter applies to platform p."""
+    return set(view["cluster"]) if p.get("id") == "kubernetes" and view.get("cluster") else None
+
+
 def parse_view(params):
     """The report filter from the query string. `params` is a mapping with getlist (Starlette QueryParams) or a dict.
     sev=critical&sev=high (no sev, or none valid: every level); priority=1: priority CVEs only; p_<platform>=n: page;
@@ -132,11 +148,11 @@ def parse_view(params):
     clean = lambda vals: sorted({v.strip()[:80] for v in vals if v and v.strip()})
     show = (get("show") or [""])[0]
     return {"levels": levels, "priority_only": (get("priority") or [""])[0] == "1", "pages": pages,
-            "os": clean(get("os")), "osver": clean(get("osver")), "show": show if show in SHOWS else ""}
+            "os": clean(get("os")), "osver": clean(get("osver")), "cluster": clean(get("cluster")), "show": show if show in SHOWS else ""}
 
 
 def default_view():
-    return {"levels": list(LEVEL_KEYS), "priority_only": False, "pages": {}, "os": [], "osver": [], "show": ""}
+    return {"levels": list(LEVEL_KEYS), "priority_only": False, "pages": {}, "os": [], "osver": [], "cluster": [], "show": ""}
 
 
 def view_query(view, pages=None):
@@ -149,6 +165,7 @@ def view_query(view, pages=None):
     if view["priority_only"]:
         q.append(("priority", "1"))
     q += [("os", v) for v in view.get("os", [])] + [("osver", v) for v in view.get("osver", [])]
+    q += [("cluster", v) for v in view.get("cluster", [])]
     q += [("p_" + k, str(v)) for k, v in sorted((pages or {}).items()) if v > 1]
     return urllib.parse.urlencode(q)
 
@@ -183,7 +200,8 @@ def view_label(view):
     names = dict(LEVELS)
     lv = "all severity levels" if set(view["levels"]) == set(LEVEL_KEYS) else ", ".join(names[k] for k in view["levels"])
     osf = ", ".join(view.get("osver") or view.get("os") or [])
-    return lv + (", priority CVEs only" if view["priority_only"] else "") + ((", OS: " + osf) if osf else "")
+    return lv + (", priority CVEs only" if view["priority_only"] else "") + ((", OS: " + osf) if osf else "") + (
+        (", cluster: " + ", ".join(view["cluster"])) if view.get("cluster") else "")
 
 
 def filtered(p, view):
@@ -194,6 +212,16 @@ def filtered(p, view):
         return []
     rows = [r for r in p["cves"] if (r.get("level") or sev_level(r.get("severity", ""))) in lv
             and (not view["priority_only"] or is_priority(r)) and _show_match(show, r)]
+    chosen = cluster_filter(p, view)
+    if chosen is not None:
+        # only CVEs found on the chosen clusters, each listing only the images there
+        out = []
+        for r in rows:
+            found = r.get("where") or {c: r.get("systems", []) for c in str(r.get("cluster", "")).split(", ")}
+            names = [c for c in found if c in chosen]
+            if names:
+                out.append(dict(r, cluster=", ".join(sorted(names)), systems=sorted(set().union(*(found[c] for c in names)))))
+        return out
     if hosts is None:
         return rows
     # only CVEs on the kept servers, each listing only those servers
@@ -215,6 +243,11 @@ def filter_form(view, action, model=None):
         osf += ('<fieldset><legend>OS</legend>%s</fieldset><fieldset><legend>OS version</legend>%s</fieldset>' % (
             "".join(box("os", f, f in view.get("os", [])) for f in fams),
             "".join(box("osver", r, r in view.get("osver", [])) for r in rels)))
+    names = cluster_choices(model) if model else []
+    if names:
+        osf += '<fieldset><legend>Cluster</legend>%s</fieldset>' % "".join(
+            '<label class="inline"><input type="checkbox" name="cluster" value="%s"%s> %s</label>' % (
+                e(n), " checked" if n in view.get("cluster", []) else "", e(n)) for n in names)
     return ('<form class="filters noprint" method="get" action="%s"><fieldset><legend>Show severity</legend>%s</fieldset>'
             '<fieldset><legend>Ranking</legend>%s</fieldset>%s<div class="fbtn"><button class="btn primary" type="submit">Apply</button> '
             '<a class="btn" href="%s">Reset</a></div></form>' % (e(action), boxes, pri, osf, e(action)))

@@ -14,9 +14,17 @@ GROUP, VERSION = "aquasecurity.github.io", "v1alpha1"
 SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """An API server does not redirect; following one would send the bearer token somewhere else."""
+
+    def redirect_request(self, *args):
+        return None
+
+
 def _opener(ctx):
     # No proxy for the API server, even when HTTPS_PROXY is set for the feed downloads.
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx))
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx),
+                                       _NoRedirect())
 
 
 def list_reports(cfg):
@@ -34,6 +42,40 @@ def list_reports(cfg):
         base = f"https://{host}:{os.environ.get('KUBERNETES_SERVICE_PORT', '443')}"
         ctx = ssl.create_default_context(cafile=os.path.join(SA, "ca.crt"))
         token = open(os.path.join(SA, "token")).read().strip()  # re-read each time: projected tokens rotate
+    return _fetch_reports(cfg, base, ctx, token)
+
+
+def list_all_reports(cfg, say=lambda m: None):
+    """Reports of this cluster and of every extra cluster, each marked with its cluster name in "_cluster".
+    Returns (reports, warnings). A cluster that cannot be read is a warning, as long as another one can."""
+    own = cfg.cluster_name or "cluster"
+    sources = [(own, lambda: list_reports(cfg))]
+    for c in cfg.extra_clusters:
+        sources.append((c["name"], lambda c=c: _remote_reports(cfg, c)))
+    reports, warnings = [], []
+    for name, read in sources:
+        try:
+            items = read()
+        except Exception as e:
+            if len(sources) == 1:
+                raise
+            warnings.append("Cluster %s could not be read, so its images are missing: %s" % (name, str(e) or type(e).__name__))
+            continue
+        say("kubernetes: %s: %d vulnerability reports" % (name, len(items)))
+        reports += [dict(r, _cluster=name) for r in items]
+    if len(warnings) == len(sources):
+        raise RuntimeError("; ".join(warnings))
+    return reports, warnings
+
+
+def _remote_reports(cfg, cluster):
+    ctx = ssl.create_default_context(cafile=cluster["ca_file"])
+    with open(cluster["token_file"]) as f:       # read each time, so a replaced Secret is picked up
+        token = f.read().strip()
+    return _fetch_reports(cfg, cluster["api_url"].rstrip("/"), ctx, token)
+
+
+def _fetch_reports(cfg, base, ctx, token):
     op = _opener(ctx)
     paths = [f"/apis/{GROUP}/{VERSION}/namespaces/{urllib.parse.quote(ns)}/vulnerabilityreports" for ns in cfg.namespaces] \
         or [f"/apis/{GROUP}/{VERSION}/vulnerabilityreports"]

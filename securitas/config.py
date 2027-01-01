@@ -1,4 +1,5 @@
 """Settings, read from SECURITAS_* environment variables (the Helm chart sets them)."""
+import json
 import os
 import urllib.parse
 from dataclasses import dataclass, field
@@ -45,6 +46,28 @@ def _secret(name):
     return os.environ.get(name, "")
 
 
+def parse_clusters(text, own_name=""):
+    """SECURITAS_EXTRA_CLUSTERS: a JSON list of other clusters whose Trivy reports are read too. Each needs a unique
+    name, an https API URL (a token is never sent without TLS), a token file and a CA file."""
+    if not (text or "").strip():
+        return []
+    try:
+        items = json.loads(text)
+        seen = {own_name or "cluster"}
+        for c in items:
+            for key in ("name", "api_url", "token_file", "ca_file"):
+                if not isinstance(c.get(key), str) or not c[key].strip():
+                    raise ValueError("every cluster needs '%s'" % key)
+            if not c["api_url"].startswith("https://"):
+                raise ValueError("%s: api_url must start with https://" % c["name"])
+            if c["name"] in seen:
+                raise ValueError("cluster name %r is used twice" % c["name"])
+            seen.add(c["name"])
+        return items
+    except (ValueError, TypeError, AttributeError) as e:
+        raise SystemExit("SECURITAS_EXTRA_CLUSTERS is not valid: %s" % e)
+
+
 def _list(name, default=""):
     return [x.strip() for x in os.environ.get(name, default).split(",") if x.strip()]
 
@@ -89,6 +112,7 @@ class OidcConfig:
 class Config:
     title: str = "Securitas"
     cluster_name: str = ""
+    extra_clusters: list = field(default_factory=list)  # [{name, api_url, token_file, ca_file}]: read as well
     port: int = 8080
     epss_min: float = 0.10
     namespaces: list = field(default_factory=list)
@@ -164,6 +188,7 @@ class Config:
         c = cls(
             title=e("SECURITAS_TITLE", "Securitas"),
             cluster_name=e("SECURITAS_CLUSTER_NAME", ""),
+            extra_clusters=parse_clusters(e("SECURITAS_EXTRA_CLUSTERS", ""), e("SECURITAS_CLUSTER_NAME", "")),
             port=_int("SECURITAS_LISTEN_PORT", 8080),
             epss_min=_float("SECURITAS_EPSS_MIN", 0.10),
             namespaces=_list("SECURITAS_NAMESPACES"),
