@@ -7,7 +7,7 @@
   <div class="scroll"><table>
     <thead><tr><th>Name</th><th>API address</th><th>Added by</th><th>Status</th><th></th></tr></thead>
     <tbody>
-      <tr><td>{{ cfg.cluster_name or "cluster" }}</td><td class="muted">this cluster</td><td class="muted">the deployment</td><td>On</td><td></td></tr>
+      <tr><td>{{ own }}</td><td class="muted">this cluster</td><td class="muted">the deployment</td><td>On</td><td></td></tr>
       {% for c in fixed %}<tr><td>{{ c.name }}</td><td class="mono">{{ c.api_url }}</td><td class="muted">the deployment (Helm values)</td><td>On</td>
         <td><form method="post" action="/settings/clusters/test"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="name" value="{{ c.name }}"><button class="btn small">{{ icon("ok") }}Test</button></form></td></tr>{% endfor %}
       {% for c in added %}<tr><td>{{ c.name }}</td><td class="mono">{{ c.api_url }}</td><td>{{ c.by }} <span class="muted">{{ c.at[:10] }}</span></td><td>{{ "On" if c.enabled else "Off" }}</td>
@@ -22,6 +22,15 @@
     {% if test.error %}<div class="flash err" style="margin-top:12px"><strong>{{ test.name }}:</strong> {{ test.error }}</div>
     {% else %}<div class="flash ok" style="margin-top:12px"><strong>{{ test.name }}:</strong> {{ test.ok }}</div>{% endif %}
   {% endif %}
+</section>
+<section>
+  <h2>Rename</h2>
+  <p class="sub">Reports show the new name after the next Kubernetes scan. Renaming this cluster also moves its compliance results and exceptions to the new name. Clusters from Helm values are renamed there.</p>
+  {% for c in [{"id": "", "name": own}] + added %}
+  <form method="post" action="/settings/clusters/rename"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="id" value="{{ c.id }}">
+    <div class="row"><div><label for="rn-{{ c.id }}">{{ c.name }}</label><input id="rn-{{ c.id }}" type="text" name="name" value="{{ c.name }}" maxlength="64" required></div><div><button class="btn">{{ icon("save") }}Rename</button></div></div>
+  </form>
+  {% endfor %}
 </section>
 {% for c in added %}
 <section>

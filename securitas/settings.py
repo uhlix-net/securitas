@@ -149,6 +149,7 @@ class Settings:
             data = self._load()
             with self.db.Session() as s:
                 added = [clusters.connection(c, self.decrypt) for c in clusters.saved(s) if c.get("enabled")]
+                own = clusters.own_name(s)
         except Exception as e:                 # database briefly unavailable: use the last known configuration
             log.warning("settings could not be read: %s", e)
             return self._eff or self.base
@@ -167,6 +168,7 @@ class Settings:
                         continue
                 _set(cfg, group, name, v)
         cfg.extra_clusters = list(cfg.extra_clusters) + added
+        cfg.cluster_name = own or cfg.cluster_name
         with self.lock:
             self._eff, self._eff_rev = cfg, self.rev
         return cfg

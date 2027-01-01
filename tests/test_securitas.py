@@ -207,6 +207,23 @@ class ClustersPage(unittest.TestCase):
         self.post("/settings/clusters/" + cid, action="delete", confirm="on")
         self.assertNotIn("dev.example", self.c.get("/settings/clusters").text)
 
+    def test_rename(self):
+        self.add()
+        cid = self.entry()["id"]
+        self.assertEqual(self.post("/settings/clusters/rename", id=cid, name="test lab").status_code, 303)
+        self.assertEqual(self.jobs.settings.effective().extra_clusters[0]["name"], "test lab")
+        old = self.jobs.settings.effective().cluster_name or "cluster"
+        with self.db.Session() as s, s.begin():
+            s.add(ComplianceException(platform="kubernetes", benchmark="k8s", rule_id="1.1", scope="server",
+                                      host=old, reason="r"))
+        self.assertEqual(self.post("/settings/clusters/rename", id="", name="main").status_code, 303)
+        self.assertEqual(self.jobs.settings.effective().cluster_name, "main")
+        with self.db.Session() as s:
+            self.assertEqual(s.scalar(select(ComplianceException.host)), "main")
+        for bad in ("test lab", "", "a,b"):                                    # taken or not allowed
+            self.assertEqual(self.post("/settings/clusters/rename", id="", name=bad).status_code, 400, bad)
+        self.assertEqual(self.post("/settings/clusters/rename", id=cid, name="MAIN").status_code, 400)
+
     def test_bad_input(self):
         for bad in ({"api_url": "http://dev.example:6443"}, {"ca": "nonsense"}, {"token": "two words"}, {"name": "a,b"}):
             r = self.add(**bad)

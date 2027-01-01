@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.4-beta.3 (unreleased)
+
+### New
+
+- **Rename clusters** under **Settings > Clusters**, including the one Securitas runs in, whose compliance results and
+  exceptions move to the new name. Reports show a new name after the next Kubernetes scan.
+
 ## 0.6.4-beta.2 (2027-01-01)
 
 ### New

@@ -1431,11 +1431,14 @@ def create_app(cfg, db, jobs):
 
     def clusters_ctx(s, request, user, **extra):
         return {"user": user, "sess": request.state.sess, "title": "Clusters", "added": clusters.saved(s),
-                "fixed": cfg.extra_clusters, "can_store": jobs.settings.can_store_secrets,
+                "fixed": cfg.extra_clusters, "own": own_cluster(), "can_store": jobs.settings.can_store_secrets,
                 "draft": {"name": "", "api_url": "", "ca": ""}, **extra}
 
+    def own_cluster():
+        return a.eff().cluster_name or "cluster"
+
     def reserved_names():
-        return [cfg.cluster_name or "cluster"] + [c["name"] for c in cfg.extra_clusters]
+        return [own_cluster()] + [c["name"] for c in cfg.extra_clusters]
 
     @api.get("/settings/clusters")
     def clusters_page(request: Request, user=Depends(CL)):
@@ -1479,6 +1482,27 @@ def create_app(cfg, db, jobs):
             a.audit(s, request, "cluster.test", "%s: %s" % (name, "OK" if "ok" in result else "failed"))
             s.commit()
             return a.page(request, "clusters.html", clusters_ctx(s, request, user, test=result))
+
+    @api.post("/settings/clusters/rename")
+    async def cluster_rename(request: Request, user=Depends(CL)):
+        form = await a.csrf(request)
+        cid = str(form.get("id", ""))
+        try:
+            with db.Session() as s, s.begin():
+                old, new = clusters.rename(s, cid, str(form.get("name", "")), own_cluster(),
+                                           [c["name"] for c in cfg.extra_clusters])
+                if old != new:
+                    if not cid:
+                        # compliance results and exceptions are matched on the cluster's name: they move with it
+                        for table in (ComplianceResult, ComplianceException):
+                            for row in s.scalars(select(table).where(table.platform == "kubernetes", table.host == old)):
+                                row.host = new
+                    a.audit(s, request, "cluster.renamed", "%s -> %s" % (old, new))
+        except clusters.ClusterError as e:
+            with db.Session() as s:
+                return a.page(request, "clusters.html", clusters_ctx(s, request, user, err=str(e)), status=400)
+        jobs.settings.bump()
+        return go("/settings/clusters", ok="saved")
 
     @api.post("/settings/clusters/{cid}")
     async def cluster_edit(request: Request, cid: str, user=Depends(CL)):

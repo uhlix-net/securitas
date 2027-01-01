@@ -332,7 +332,7 @@ class Jobs:
                 "bench": b, "rules_list": rules, "rules_by_kind": by_kind, "rules": len(rules)})
         if "kubernetes" in self.compliance_scanners:
             # the cluster itself: no target to add, and its benchmark comes with Trivy Operator (nothing to upload)
-            out["kubernetes"] = [{"id": None, "host": self.cfg.cluster_name or "cluster", "label": "Kubernetes cluster",
+            out["kubernetes"] = [{"id": None, "host": self.settings.effective().cluster_name or "cluster", "label": "Kubernetes cluster",
                                   "host_key": "", "os": "Kubernetes", "os_key": "", "bench": None,
                                   "builtin": scan_k8s.KEY, "rules_list": [], "rules_by_kind": {}, "rules": 0}]
         return out, active
@@ -574,7 +574,7 @@ class Jobs:
     def _scan_kubernetes(self, say):
         cfg = self.settings.effective()
         reports, warnings = k8s.list_all_reports(cfg, say)
-        raw = report.kubernetes_raw(reports, self.cfg.cluster_name)
+        raw = report.kubernetes_raw(reports, cfg.cluster_name)
         if warnings:
             for w in warnings:
                 say("kubernetes: " + w)

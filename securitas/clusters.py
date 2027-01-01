@@ -13,6 +13,7 @@ import urllib.parse
 from .db import get_setting, set_setting, utcnow
 
 ROW = "clusters"
+OWN_ROW = "cluster_own_name"   # a new name for the cluster Securitas runs in
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}")
 
 
@@ -69,6 +70,28 @@ def _token(value):
     return v
 
 
+def own_name(s):
+    return get_setting(s, OWN_ROW, "") or ""
+
+
+def rename(s, cid, name, current_own, fixed):
+    """New name for an added cluster, or (cid "") for the cluster Securitas runs in. Returns (old, new).
+    fixed: the names from the Helm values, which only the deployment changes."""
+    items = saved(s)
+    entry = next((c for c in items if c["id"] == cid), None) if cid else None
+    if cid and entry is None:
+        raise ClusterError("No such cluster.")
+    old = entry["name"] if entry else current_own
+    others = [c["name"] for c in items if c is not entry] + list(fixed) + ([current_own] if entry else [])
+    new = _name(name, others)
+    if entry:
+        entry["name"] = new
+        set_setting(s, ROW, items)
+    else:
+        set_setting(s, OWN_ROW, new)
+    return old, new
+
+
 def add(s, form, reserved, encrypt, user):
     items = saved(s)
     entry = {"id": secrets.token_hex(6), "name": _name(form.get("name"), list(reserved) + [c["name"] for c in items]),
@@ -80,7 +103,7 @@ def add(s, form, reserved, encrypt, user):
 
 def update(s, cid, form, encrypt, user):
     """Address, certificate and token of one cluster. Blank certificate and token keep the saved ones, but only
-    while the address is unchanged. The name stays: past results are labelled with it."""
+    while the address is unchanged. rename() changes the name."""
     items = saved(s)
     entry = next((c for c in items if c["id"] == cid), None)
     if entry is None:
