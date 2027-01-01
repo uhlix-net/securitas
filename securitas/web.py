@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import String, cast, delete, func, select
 
-from . import __version__, auth, charts, compliance, icons, purge, render, report, scan_linux, scan_windows, schedule_ui, sources
+from . import __version__, auth, charts, clusters, compliance, icons, k8s, purge, render, report, scan_linux, scan_windows, schedule_ui, sources
 from .config import PLATFORMS
 from .settings import FIELDS, SettingsError
 from .db import (ApiToken, AuditEvent, Benchmark, BenchmarkFile, BenchmarkRule, ComplianceException, CveException, ComplianceResult, ComplianceScan, ComplianceSchedule, LoginState, PlatformResult, ResultStats, RoleMapping,
@@ -1186,6 +1186,7 @@ def create_app(cfg, db, jobs):
         ("users", "Users", "user.manage", "Local accounts (add, reset passwords, disable), and LDAP and SSO users with their roles."),
         ("authentication", "Authentication", "auth.manage", "Local sign-in, LDAP and single sign-on settings, group to role mappings."),
         ("credentials", "Scan credentials", "credentials.edit", "The SSH account and key for Linux scans and the WinRM account for Windows scans, with a connection test."),
+        ("clusters", "Clusters", "cluster.manage", "Other Kubernetes clusters whose Trivy Operator reports are read too: add, test, turn off or remove them."),
         ("tokens", "API tokens", "api.manage", "Tokens for automation (such as Ansible or Semaphore) to add targets and start scans through /api/v1, each limited to the permissions you give it."),
         ("agent", "Agent", "agent.manage", "Install the Securitas agent on Linux hosts for compliance checks: the one-line installer, the RPM and the addresses allowed to connect."),
         ("certificates", "Certificates", "tls.manage", "The web site's TLS certificate: see the one in use and replace it with a new certificate and key (PEM or PFX)."),
@@ -1423,6 +1424,81 @@ def create_app(cfg, db, jobs):
                                                                    "OK" if "ok" in result else "failed"))
             s.commit()
             return a.page(request, "credentials.html", cred_ctx(s, request, user, test=result))
+
+    # ------------------------------------------------------------ settings: clusters
+
+    CL = a.need("cluster.manage")
+
+    def clusters_ctx(s, request, user, **extra):
+        return {"user": user, "sess": request.state.sess, "title": "Clusters", "added": clusters.saved(s),
+                "fixed": cfg.extra_clusters, "can_store": jobs.settings.can_store_secrets,
+                "draft": {"name": "", "api_url": "", "ca": ""}, **extra}
+
+    def reserved_names():
+        return [cfg.cluster_name or "cluster"] + [c["name"] for c in cfg.extra_clusters]
+
+    @api.get("/settings/clusters")
+    def clusters_page(request: Request, user=Depends(CL)):
+        with db.Session() as s:
+            return a.page(request, "clusters.html", clusters_ctx(s, request, user))
+
+    @api.post("/settings/clusters")
+    async def cluster_add(request: Request, user=Depends(CL)):
+        form = await a.csrf(request)
+        try:
+            if not jobs.settings.can_store_secrets:
+                raise clusters.ClusterError("Secrets cannot be saved: SECURITAS_SECRET_KEY is not set.")
+            with db.Session() as s, s.begin():
+                c = clusters.add(s, form, reserved_names(), jobs.settings.encrypt, user.username)
+                a.audit(s, request, "cluster.added", "%s %s" % (c["name"], c["api_url"]))
+        except clusters.ClusterError as e:
+            with db.Session() as s:
+                draft = {k: str(form.get(k) or "")[:65536] for k in ("name", "api_url", "ca")}      # never the token
+                return a.page(request, "clusters.html", clusters_ctx(s, request, user, err=str(e), draft=draft), status=400)
+        jobs.settings.bump()
+        return go("/settings/clusters", ok="added")
+
+    @api.post("/settings/clusters/test")
+    async def cluster_test(request: Request, user=Depends(CL)):
+        form = await a.csrf(request)
+        name = str(form.get("name", ""))
+        eff = a.eff()
+        with db.Session() as s:                                  # also clusters that are turned off
+            entry = next((clusters.connection(c, jobs.settings.decrypt) for c in clusters.saved(s) if c["name"] == name), None)
+        entry = entry or next((c for c in cfg.extra_clusters if c["name"] == name), None)
+        if entry is None:
+            raise HTTPException(404, "No such cluster.")
+        from starlette.concurrency import run_in_threadpool
+        try:
+            n = await run_in_threadpool(k8s.test_cluster, eff, entry)
+            result = {"name": name, "ok": "Connected. It may list vulnerability reports%s."
+                                          % ("" if n else ", but there are none yet")}
+        except Exception as e:
+            result = {"name": name, "error": str(e) or type(e).__name__}
+        with db.Session() as s:
+            a.audit(s, request, "cluster.test", "%s: %s" % (name, "OK" if "ok" in result else "failed"))
+            s.commit()
+            return a.page(request, "clusters.html", clusters_ctx(s, request, user, test=result))
+
+    @api.post("/settings/clusters/{cid}")
+    async def cluster_edit(request: Request, cid: str, user=Depends(CL)):
+        form = await a.csrf(request)
+        action = form.get("action")
+        if action not in ("save", "enable", "disable", "delete") or (action == "delete" and form.get("confirm") != "on"):
+            return go("/settings/clusters", err="csrf")
+        try:
+            with db.Session() as s, s.begin():
+                if action == "save":
+                    c = clusters.update(s, cid, form, jobs.settings.encrypt, user.username)
+                else:
+                    c = clusters.change(s, cid, action)
+                word = {"save": "changed", "enable": "enabled", "disable": "disabled", "delete": "removed"}[action]
+                a.audit(s, request, "cluster." + word, "%s %s" % (c["name"], c["api_url"]))
+        except clusters.ClusterError as e:
+            with db.Session() as s:
+                return a.page(request, "clusters.html", clusters_ctx(s, request, user, err=str(e)), status=400)
+        jobs.settings.bump()
+        return go("/settings/clusters", ok="deleted" if action == "delete" else "saved")
 
     # ------------------------------------------------------------ settings: sources
 

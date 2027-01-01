@@ -68,10 +68,35 @@ def list_all_reports(cfg, say=lambda m: None):
     return reports, warnings
 
 
+def _remote_access(cluster):
+    """(SSL context, token) of a cluster from the Helm values (files) or from Settings > Clusters (values)."""
+    if "token_file" in cluster:
+        ctx = ssl.create_default_context(cafile=cluster["ca_file"])
+        with open(cluster["token_file"]) as f:       # read each time, so a replaced Secret is picked up
+            return ctx, f.read().strip()
+    if not cluster.get("token"):
+        raise RuntimeError("the saved token cannot be decrypted (was SECURITAS_SECRET_KEY changed?): enter it again")
+    return ssl.create_default_context(cadata=cluster["ca_pem"]), cluster["token"]
+
+
+def test_cluster(cfg, cluster):
+    """Ask for one report, to prove the address, certificate, token and permission. Returns how many came back."""
+    ctx, token = _remote_access(cluster)
+    url = "%s/apis/%s/%s/vulnerabilityreports?limit=1" % (cluster["api_url"].rstrip("/"), GROUP, VERSION)
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "Authorization": "Bearer " + token})
+    try:
+        with _opener(ctx).open(req, timeout=20) as r:
+            return len(json.load(r).get("items", []))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise RuntimeError("VulnerabilityReport API not found: is Trivy Operator installed?") from None
+        if e.code in (401, 403):
+            raise RuntimeError("the token was refused, or may not list VulnerabilityReports (HTTP %d)" % e.code) from None
+        raise
+
+
 def _remote_reports(cfg, cluster):
-    ctx = ssl.create_default_context(cafile=cluster["ca_file"])
-    with open(cluster["token_file"]) as f:       # read each time, so a replaced Secret is picked up
-        token = f.read().strip()
+    ctx, token = _remote_access(cluster)
     return _fetch_reports(cfg, cluster["api_url"].rstrip("/"), ctx, token)
 
 

@@ -32,6 +32,7 @@ PERMISSIONS = {
     "audit.view": "admin",
     "settings.view": "viewer",     # the Settings menu; each page has its own permission (viewers see Sources)
     "credentials.edit": "admin",
+    "cluster.manage": "admin",
     "sources.edit": "admin",
     "compliance.edit": "admin",    # upload, activate, configure and remove benchmarks (viewers can browse them)
     "compliance.exception": "admin",

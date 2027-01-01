@@ -99,8 +99,8 @@ TOOLS = {
         "how": ["Securitas lists the VulnerabilityReport objects in the cluster through the Kubernetes API, read-only, "
                 "with its own service account (permissions: get and list on vulnerabilityreports).",
                 "It does not scan images itself; Trivy Operator does that and keeps the reports current.",
-                "Other clusters listed in the Helm value config.extraClusters are read the same way, over TLS with a "
-                "read-only service account token.",
+                "Other clusters (Settings > Clusters, or the Helm value config.extraClusters) are read the same way, over "
+                "TLS with a read-only service account token.",
                 "Only the namespaces in the Helm value config.namespaces are read when it is set; otherwise all."],
     },
     "linux": {

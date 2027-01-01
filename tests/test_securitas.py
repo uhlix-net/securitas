@@ -15,7 +15,7 @@ from unittest import mock
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from securitas import auth, charts, feeds, k8s, render, report, scan_linux, scan_windows  # noqa: E402
+from securitas import auth, charts, clusters, feeds, k8s, render, report, scan_linux, scan_windows  # noqa: E402
 from securitas.config import Config, LdapConfig, OidcConfig, parse_clusters  # noqa: E402
 from securitas.db import ComplianceException, ComplianceResult, CveException, ComplianceScan, PlatformResult, ResultStats, Scan, Target, func, select, utcnow  # noqa: E402
 
@@ -165,6 +165,75 @@ class MultiCluster(unittest.TestCase):
         self.assertEqual(parse_clusters(json.dumps([good]), "prod"), [good])
         for bad in (dict(good, api_url="http://dev:6443"), dict(good, name="prod"), dict(good, token_file="")):
             self.assertRaises(SystemExit, parse_clusters, json.dumps([bad]), "prod")
+
+
+class ClustersPage(unittest.TestCase):
+    CA = None
+
+    def setUp(self):
+        import ssl
+        ctx = ssl.create_default_context()
+        certs = ctx.get_ca_certs(binary_form=True)
+        if not certs:
+            self.skipTest("no system CA certificate to use as a sample")
+        self.ca = ssl.DER_cert_to_PEM_cert(certs[0])
+        self.app, self.db, self.jobs, self.cfg = make_app()
+        self.c = client(self.app)
+        login(self.c, "admin", ADMIN_PW)
+
+    def post(self, path, **data):
+        data["csrf"] = csrf(self.c, "/settings/clusters")
+        return self.c.post(path, data=data, follow_redirects=False)
+
+    def add(self, **kw):
+        return self.post("/settings/clusters", **{"name": "dev", "api_url": "https://dev.example:6443", "ca": self.ca,
+                                                  "token": "tok-secret-1", **kw})
+
+    def entry(self):
+        with self.db.Session() as s:
+            return clusters.saved(s)[0]
+
+    def test_add_disable_remove(self):
+        self.assertEqual(self.add().status_code, 303)
+        page = self.c.get("/settings/clusters").text
+        self.assertIn("https://dev.example:6443", page)
+        self.assertNotIn("tok-secret-1", page)
+        self.assertNotIn("tok-secret-1", json.dumps(self.entry()))           # encrypted at rest
+        used = self.jobs.settings.effective().extra_clusters
+        self.assertEqual((used[0]["name"], used[0]["token"]), ("dev", "tok-secret-1"))
+        cid = self.entry()["id"]
+        self.post("/settings/clusters/" + cid, action="disable")
+        self.assertEqual(self.jobs.settings.effective().extra_clusters, [])
+        self.post("/settings/clusters/" + cid, action="delete", confirm="on")
+        self.assertNotIn("dev.example", self.c.get("/settings/clusters").text)
+
+    def test_bad_input(self):
+        for bad in ({"api_url": "http://dev.example:6443"}, {"ca": "nonsense"}, {"token": "two words"}, {"name": "a,b"}):
+            r = self.add(**bad)
+            self.assertEqual(r.status_code, 400, bad)
+            self.assertNotIn("tok-secret-1", r.text)
+        self.add()
+        self.assertEqual(self.add().status_code, 400)                          # the name is taken
+
+    def test_new_address_needs_the_token_again(self):
+        self.add()
+        cid = self.entry()["id"]
+        r = self.post("/settings/clusters/" + cid, action="save", api_url="https://elsewhere.example:6443")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.entry()["api_url"], "https://dev.example:6443")
+        r = self.post("/settings/clusters/" + cid, action="save", api_url="https://elsewhere.example:6443", token="t2")
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(self.jobs.settings.effective().extra_clusters[0]["token"], "t2")
+
+    def test_connection_test(self):
+        self.add()
+        with mock.patch.object(k8s, "test_cluster", return_value=1):
+            self.assertIn("Connected.", self.post("/settings/clusters/test", name="dev").text)
+        with mock.patch.object(k8s, "test_cluster", side_effect=RuntimeError("the token was refused")):
+            self.assertIn("the token was refused", self.post("/settings/clusters/test", name="dev").text)
+
+    def test_admins_only(self):
+        self.assertEqual(client(self.app).get("/settings/clusters", follow_redirects=False).status_code, 303)
 
 
 class Severity(unittest.TestCase):

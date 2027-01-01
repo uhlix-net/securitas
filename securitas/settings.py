@@ -14,6 +14,7 @@ import hashlib
 import logging
 import threading
 
+from . import clusters
 from .config import PLATFORMS
 from .db import get_setting, set_setting, utcnow
 
@@ -122,6 +123,15 @@ class Settings:
     def can_store_secrets(self):
         return bool(self.base.secret_key)
 
+    def encrypt(self, value):
+        return _fernet(self.base.secret_key).encrypt(value.encode()).decode()
+
+    def decrypt(self, token):
+        """The secret, or None when it cannot be read (no key, or a different one)."""
+        if not self.can_store_secrets:
+            return None
+        return self._decrypt(token)
+
     def _decrypt(self, token):
         try:
             return _fernet(self.base.secret_key).decrypt(token.encode()).decode()
@@ -137,6 +147,8 @@ class Settings:
                 return self._eff
         try:
             data = self._load()
+            with self.db.Session() as s:
+                added = [clusters.connection(c, self.decrypt) for c in clusters.saved(s) if c.get("enabled")]
         except Exception as e:                 # database briefly unavailable: use the last known configuration
             log.warning("settings could not be read: %s", e)
             return self._eff or self.base
@@ -154,6 +166,7 @@ class Settings:
                                     "the deployment's value is used", group, name)
                         continue
                 _set(cfg, group, name, v)
+        cfg.extra_clusters = list(cfg.extra_clusters) + added
         with self.lock:
             self._eff, self._eff_rev = cfg, self.rev
         return cfg

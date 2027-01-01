@@ -4,7 +4,8 @@
 
 ### New
 
-- **More than one Kubernetes cluster.** `config.extraClusters` makes a Kubernetes scan read Trivy Operator's reports
+- **More than one Kubernetes cluster.** Add clusters under **Settings > Clusters** (test, turn off, remove; tokens
+  are encrypted and never shown again), or with `config.extraClusters`. Either makes a Kubernetes scan read Trivy Operator's reports
   from other clusters too, over TLS with a read-only service account (`contrib/kubernetes/securitas-reader.yaml`).
   Each image and CVE shows its cluster, and reports have a cluster filter. A cluster that cannot be read makes the scan
   partial. Compliance checks still cover only the cluster Securitas runs in.

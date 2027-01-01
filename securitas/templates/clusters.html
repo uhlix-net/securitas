@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block content %}
+{% if not can_store %}<div class="warn"><p>Clusters cannot be added here because <span class="mono">SECURITAS_SECRET_KEY</span> is not set. The Helm chart sets it; on other installs, set it to a long random value and keep it.</p></div>{% endif %}
+<section>
+  <h2>Kubernetes clusters</h2>
+  <p class="sub">A Kubernetes scan reads Trivy Operator's reports from the cluster Securitas runs in, and from every enabled cluster below. Compliance checks cover only the cluster Securitas runs in.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Name</th><th>API address</th><th>Added by</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+      <tr><td>{{ cfg.cluster_name or "cluster" }}</td><td class="muted">this cluster</td><td class="muted">the deployment</td><td>On</td><td></td></tr>
+      {% for c in fixed %}<tr><td>{{ c.name }}</td><td class="mono">{{ c.api_url }}</td><td class="muted">the deployment (Helm values)</td><td>On</td>
+        <td><form method="post" action="/settings/clusters/test"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="name" value="{{ c.name }}"><button class="btn small">{{ icon("ok") }}Test</button></form></td></tr>{% endfor %}
+      {% for c in added %}<tr><td>{{ c.name }}</td><td class="mono">{{ c.api_url }}</td><td>{{ c.by }} <span class="muted">{{ c.at[:10] }}</span></td><td>{{ "On" if c.enabled else "Off" }}</td>
+        <td><div class="row">
+          <form method="post" action="/settings/clusters/test"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="name" value="{{ c.name }}"><button class="btn small">{{ icon("ok") }}Test</button></form>
+          <form method="post" action="/settings/clusters/{{ c.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="{{ 'disable' if c.enabled else 'enable' }}"><button class="btn small">{{ "Turn off" if c.enabled else "Turn on" }}</button></form>
+          <form method="post" action="/settings/clusters/{{ c.id }}"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="delete">
+            <label class="inline"><input type="checkbox" name="confirm" required> Confirm</label><button class="btn small danger">{{ icon("trash") }}Remove</button></form>
+        </div></td></tr>{% endfor %}
+    </tbody></table></div>
+  {% if test %}
+    {% if test.error %}<div class="flash err" style="margin-top:12px"><strong>{{ test.name }}:</strong> {{ test.error }}</div>
+    {% else %}<div class="flash ok" style="margin-top:12px"><strong>{{ test.name }}:</strong> {{ test.ok }}</div>{% endif %}
+  {% endif %}
+</section>
+{% for c in added %}
+<section>
+  <h2>Change {{ c.name }}</h2>
+  <p class="sub">Leave the certificate and token empty to keep them. A new address or certificate needs the token again.</p>
+  <form method="post" action="/settings/clusters/{{ c.id }}" autocomplete="off"><input type="hidden" name="csrf" value="{{ sess.csrf }}"><input type="hidden" name="action" value="save">
+    <div class="row"><div><label for="u-{{ c.id }}">API address</label><input id="u-{{ c.id }}" type="text" name="api_url" value="{{ c.api_url }}" size="34" required></div></div>
+    <div><label for="c-{{ c.id }}">CA certificate (saved)</label><textarea id="c-{{ c.id }}" name="ca" rows="3" cols="72" class="mono"></textarea></div>
+    <div><label for="t-{{ c.id }}">Token (saved, never shown)</label><input id="t-{{ c.id }}" type="password" name="token" size="60" autocomplete="new-password"></div>
+    <p><button class="btn">{{ icon("save") }}Save</button></p>
+  </form>
+</section>
+{% endfor %}
+<section>
+  <h2>Add a cluster</h2>
+  <p class="sub">First install Trivy Operator on that cluster and apply <a href="https://github.com/uhlix-net/securitas/blob/main/contrib/kubernetes/securitas-reader.yaml" rel="noopener noreferrer">securitas-reader.yaml</a> there. It creates an account that can only get and list vulnerability reports. Its token and CA certificate are what you paste here.</p>
+  <form method="post" action="/settings/clusters" autocomplete="off"><input type="hidden" name="csrf" value="{{ sess.csrf }}">
+    <div class="row">
+      <div><label for="cn">Name</label><input id="cn" type="text" name="name" placeholder="test cluster" value="{{ draft.name }}" required></div>
+      <div><label for="cu">API address</label><input id="cu" type="text" name="api_url" placeholder="https://10.0.0.10:6443" size="34" value="{{ draft.api_url }}" required></div>
+    </div>
+    <div><label for="cc">CA certificate (PEM)</label><textarea id="cc" name="ca" rows="5" cols="72" class="mono" required>{{ draft.ca }}</textarea></div>
+    <div><label for="ct">Token</label><input id="ct" type="password" name="token" size="60" autocomplete="new-password" required></div>
+    <p><button class="btn primary"{% if not can_store %} disabled{% endif %}>{{ icon("plus") }}Add cluster</button></p>
+  </form>
+</section>
+{% endblock %}
