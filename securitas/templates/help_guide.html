@@ -8,6 +8,7 @@
     <li><a href="#scans">How scans run</a></li>
     <li><a href="#when">When scans run</a></li>
     <li><a href="#kubernetes">Kubernetes scans and Trivy</a></li>
+    <li><a href="#clusters">Adding another cluster</a></li>
   </ul>
 </section>
 
@@ -100,13 +101,50 @@ kubectl -n trivy-system rollout restart deployment/trivy-operator</pre>
     <li>Accepting a CVE on an image applies to that image on every cluster.</li>
     <li>Kubernetes compliance covers only the cluster Securitas runs in, and uses Trivy Operator's configuration audit and RBAC reports. Those scanners must be on, with <span class="mono">trivyOperator.reportRecordFailedChecksOnly: "false"</span>.</li>
   </ul>
-  <h3>Adding another cluster</h3>
+  <p>To read more clusters, see <a href="#clusters">Adding another cluster</a>.</p>
+</section>
+
+<section id="clusters">
+  <h2>Adding another cluster</h2>
+  <p>One Securitas can report on several clusters. It reads the other cluster's Trivy reports through its API, with an account that can do nothing else. Do steps 1 to 3 with <span class="mono">kubectl</span> and Helm pointed at the <strong>other</strong> cluster.</p>
+
+  <h3>1. Install Trivy Operator there</h3>
+<pre class="log">helm repo add aqua https://aquasecurity.github.io/helm-charts
+helm repo update
+helm install trivy-operator aqua/trivy-operator --namespace trivy-system --create-namespace
+kubectl get vulnerabilityreports -A      # reports appear as the first scans finish</pre>
+
+  <h3>2. Create the read-only account there</h3>
+  <p>It may only get and list vulnerability reports.</p>
+<pre class="log">kubectl apply -f https://raw.githubusercontent.com/uhlix-net/securitas/main/contrib/kubernetes/securitas-reader.yaml</pre>
+
+  <h3>3. Collect the three values</h3>
+  <p><strong>API address</strong>, as Securitas can reach it (not <span class="mono">127.0.0.1</span>):</p>
+<pre class="log">kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}'</pre>
+  <p><strong>CA certificate</strong> (it is not a secret; the base64 text can be pasted as it is):</p>
+<pre class="log">kubectl -n securitas-reader get secret securitas-reader-token -o jsonpath='{.data.ca\.crt}'</pre>
+  <p><strong>Token</strong>. It is a password: send it straight to the clipboard rather than the screen. Use <span class="mono">wl-copy</span> (Linux, Wayland), <span class="mono">xclip -selection clipboard</span> (X11), <span class="mono">pbcopy</span> (macOS) or <span class="mono">clip.exe</span> (Windows, WSL):</p>
+<pre class="log">kubectl -n securitas-reader get secret securitas-reader-token -o jsonpath='{.data.token}' | base64 -d | wl-copy</pre>
+
+  <h3>4. Add it in Securitas</h3>
   <ol>
-    <li>Install Trivy Operator on the other cluster.</li>
-    <li>There, apply <a href="https://github.com/uhlix-net/securitas/blob/main/contrib/kubernetes/securitas-reader.yaml" rel="noopener noreferrer">securitas-reader.yaml</a>: a service account that can only get and list vulnerability reports.</li>
-    <li>Copy that account's token and CA certificate (the commands are at the top of the file).</li>
-    <li>In Securitas, an administrator opens <span class="mono">Settings → Clusters</span>, adds the cluster with its name, API address, certificate and token, and uses <em>Test</em>. Deployments can use the Helm value <span class="mono">config.extraClusters</span> instead.</li>
+    <li>As an administrator, open <span class="mono">Settings → Clusters</span>.</li>
+    <li>Under <em>Add a cluster</em>, enter a name, the API address, the CA certificate and the token, then <em>Add cluster</em>. The name is shown on reports and cannot be changed later.</li>
+    <li>Press <em>Test</em> next to it.</li>
+    <li>Run a Kubernetes scan under <a href="/scans">Vulnerabilities → Scans</a>. The report now has a <em>Cluster</em> column and filter.</li>
   </ol>
-  <p>If one cluster cannot be read, the scan is marked <em>partial</em>, says which, and lists the others.</p>
+  <p>Deployments that keep everything in Helm can use <span class="mono">config.extraClusters</span> with a Secret (keys <span class="mono">token</span> and <span class="mono">ca.crt</span>) instead. See the chart's <span class="mono">values.yaml</span>.</p>
+
+  <h3>If it does not work</h3>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:320px">Message</th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>Connection refused or timed out</td><td>The Securitas pod cannot reach the API address. Check the address, port and firewall.</td></tr>
+      <tr><td><span class="mono">CERTIFICATE_VERIFY_FAILED</span></td><td>Use that cluster's CA certificate, and an address named in its API certificate.</td></tr>
+      <tr><td>The token was refused (401 or 403)</td><td>Paste the token again, and check the reader manifest was applied.</td></tr>
+      <tr><td>VulnerabilityReport API not found</td><td>Trivy Operator is not installed on that cluster.</td></tr>
+      <tr><td>The scan says <em>partial</em></td><td>One cluster could not be read; the scan's log says which. The others are still listed.</td></tr>
+    </tbody></table></div>
+  <p>To stop reading a cluster, turn it off or remove it under <span class="mono">Settings → Clusters</span>, and delete the <span class="mono">securitas-reader</span> namespace, cluster role and binding on that cluster to revoke the token.</p>
 </section>
 {% endblock %}

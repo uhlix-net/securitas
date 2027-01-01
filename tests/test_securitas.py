@@ -2299,7 +2299,7 @@ class ComplianceScans(unittest.TestCase):
         self.assertIn('<a href="/help/guide">User Guide</a>', about)
         guide = no_icons(self.c.get("/help/guide").text)
         self.assertIn('<a href="/help/guide" class="on">User Guide</a>', guide)
-        for heading in ("Setting up targets", "How scans run", "When scans run", "Kubernetes scans and Trivy"):
+        for heading in ("Setting up targets", "How scans run", "When scans run", "Kubernetes scans and Trivy", "Adding another cluster"):
             self.assertIn("<h2>%s</h2>" % heading, guide)
         self.assertIn("does not make Trivy scan again", guide)
         self.cfg.cluster_name = "test-cluster-name"

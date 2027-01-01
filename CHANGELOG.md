@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.4-beta.2 (unreleased)
+## 0.6.4-beta.2 (2027-01-01)
 
 ### New
 
