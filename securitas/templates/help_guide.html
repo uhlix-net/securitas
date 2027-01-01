@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block content %}
+<section>
+  <h2>User Guide</h2>
+  <p class="sub">How targets are set up, how and when scans run, and how Kubernetes scanning works.</p>
+  <ul>
+    <li><a href="#targets">Setting up targets</a></li>
+    <li><a href="#scans">How scans run</a></li>
+    <li><a href="#when">When scans run</a></li>
+    <li><a href="#kubernetes">Kubernetes scans and Trivy</a></li>
+  </ul>
+</section>
+
+<section id="targets">
+  <h2>Setting up targets</h2>
+  <p>A target is a Linux or Windows host that Securitas connects to. <strong>Kubernetes needs no target</strong> (see <a href="#kubernetes">below</a>). Administrators manage targets on the <span class="mono">Targets</span> page, and credentials under <span class="mono">Settings → Scan credentials</span>.</p>
+  <ol>
+    <li>Create the scan account on the host (below). It needs no root or administrator rights for vulnerability scans.</li>
+    <li>Enter the SSH private key or the WinRM account under <span class="mono">Settings → Scan credentials</span>, once for all hosts, and use <em>Test a connection</em>.</li>
+    <li>On <span class="mono">Targets</span>, choose the platform, enter the host name and a description, then <em>Add target</em>. <a href="/help/api">The API</a> can do this too.</li>
+    <li>Run a scan. A new host shows results after its first scan.</li>
+  </ol>
+  <h3>Linux</h3>
+  <ul>
+    <li>Supported: RHEL-family hosts with <span class="mono">dnf</span>, and Alpine Linux.</li>
+    <li>Create an account that signs in with the Securitas SSH key only, with no sudo. Restrict the key in <span class="mono">authorized_keys</span> with <span class="mono">restrict,from="..."</span>, listing the addresses Securitas connects from.</li>
+    <li>On Alpine, set the account's password field to <span class="mono">*</span>: OpenSSH refuses key sign-in to an account locked with <span class="mono">!</span>.</li>
+    <li>If the host is a node of the cluster Securitas runs in, add the pod network to <span class="mono">from=</span> as well.</li>
+    <li>The host's SSH key is recorded on the first scan. If it changes, the scan of that host fails until an administrator uses <em>Reset host key</em>.</li>
+  </ul>
+  <h3>Windows</h3>
+  <ul>
+    <li>Use a domain account that is a member of <em>Remote Management Users</em>, with <em>Enable Account</em> and <em>Remote Enable</em> on the WMI namespace <span class="mono">root\cimv2</span>. It needs no administrator rights.</li>
+    <li>Enable WinRM over HTTPS (port 5986 by default) with a certificate Securitas trusts.</li>
+  </ul>
+  <h3>Compliance checks need more</h3>
+  <p>CIS checks on Linux use the Securitas agent, and on Windows a scheduled task installed by an administrator. Alpine has no compliance checks. The full steps, with commands, are in <a href="https://github.com/uhlix-net/securitas/blob/main/docs/target-setup.md" rel="noopener noreferrer">Preparing Linux and Windows targets</a>.</p>
+</section>
+
+<section id="scans">
+  <h2>How scans run</h2>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:140px">Platform</th><th>What a vulnerability scan does</th></tr></thead>
+    <tbody>
+      <tr><th>Kubernetes</th><td>Reads the reports Trivy Operator has already written. <strong>It does not scan any image.</strong></td></tr>
+      <tr><th>Linux</th><td>Connects to each enabled target over SSH and checks what is installed at that moment: pending security advisories on RHEL-family hosts, installed packages against the Alpine security database on Alpine.</td></tr>
+      <tr><th>Windows</th><td>Connects to each enabled target over WinRM, reads the OS build and compares it with Microsoft's security release data. Third-party software is not checked.</td></tr>
+    </tbody></table></div>
+  <p>Nothing is installed or changed on a scanned system by a vulnerability scan.</p>
+  <ul>
+    <li><strong>Manual:</strong> <a href="/scans">Vulnerabilities → Scans</a> → <em>Run a scan</em> (operators and administrators). It covers every enabled target of the chosen platforms.</li>
+    <li><strong>Scheduled:</strong> by platform (below).</li>
+    <li><strong>API:</strong> <span class="mono">POST /api/v1/scans</span> (see <a href="/help/api">API reference</a>).</li>
+    <li><strong>Queue:</strong> scans wait their turn. Status is <em>done</em>, <em>partial</em> (some systems failed) or <em>failed</em>; open a scan to read its log.</li>
+    <li><strong>Ranking:</strong> CVEs are ranked with the CISA Known Exploited Vulnerabilities catalog and EPSS. The current report is ranked again with the latest of both, without a new scan.</li>
+    <li><strong>History:</strong> kept for {{ cfg.retention_days }} days. The newest successful result of each platform is always kept.</li>
+  </ul>
+  <h3>Compliance scans</h3>
+  <p>These are separate: <span class="mono">Compliance → Scans</span>, with their own schedules and history. A Linux or Windows host needs one vulnerability scan first, so that its operating system is known.</p>
+</section>
+
+<section id="when">
+  <h2>When scans run</h2>
+  <p>Schedules are set per platform by an administrator under <span class="mono">Vulnerabilities → Schedules</span> and <span class="mono">Compliance → Schedules</span>. Times are in {{ cfg.timezone }}. A scheduled run is skipped while a scan of the same platform is queued or running, and a run missed while Securitas was stopped happens once when it starts again.</p>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:140px">Platform</th><th>Vulnerability scan</th><th>Compliance scan</th></tr></thead>
+    <tbody>
+    {% for p in PLATFORMS %}
+      <tr><th>{{ PLATFORM_LABEL[p] }}</th>
+        <td>{% set r = vsched.get(p) %}{% if r and r.enabled %}{{ describe(r.cron) }}{% else %}<span class="muted">Not scheduled</span>{% endif %}</td>
+        <td>{% set c = csched.get(p) %}{% if c and c.enabled and p in checkers %}{{ describe(c.cron) }}{% else %}<span class="muted">Not scheduled</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  <p class="hint">This table shows the schedules of this installation as they are now.</p>
+</section>
+
+<section id="kubernetes">
+  <h2>Kubernetes scans and Trivy</h2>
+  <p>Two programs do the work:</p>
+  <ol>
+    <li><strong><a href="https://aquasecurity.github.io/trivy-operator/" rel="noopener noreferrer">Trivy Operator</a></strong> runs in the cluster, scans the images of its workloads, and saves each result as a <span class="mono">VulnerabilityReport</span> object.</li>
+    <li><strong>Securitas</strong> reads those objects through the Kubernetes API, read-only, then ranks and stores them.</li>
+  </ol>
+  <h3>When Trivy scans</h3>
+  <ul>
+    <li>When a workload is new or its image changes.</li>
+    <li>When a report expires. The Trivy Operator setting <span class="mono">operator.scannerReportTTL</span> controls this (24 hours by default). There is no fixed time of day: each report expires on its own.</li>
+  </ul>
+  <p><strong>Running a Kubernetes scan in Securitas does not make Trivy scan again.</strong> It collects the latest reports, so findings can be as old as the report's lifetime.</p>
+  <h3>Forcing Trivy to scan again</h3>
+  <p>Someone with cluster access deletes the report and restarts the operator. Wait for the new report, then run a scan in Securitas.</p>
+<pre class="log">kubectl get vulnerabilityreports -A
+kubectl -n &lt;namespace&gt; delete vulnerabilityreport &lt;name&gt;
+kubectl -n trivy-system rollout restart deployment/trivy-operator</pre>
+  <h3>Good to know</h3>
+  <ul>
+    <li>Securitas reads <strong>one cluster: the one it runs in</strong>. Trivy Operator on another cluster does not appear here.</li>
+    <li>If <span class="mono">config.namespaces</span> is set in the Helm values, only those namespaces are read.</li>
+    <li>Images of workloads scaled to zero, old ReplicaSets and CronJobs can still be listed until those objects are deleted.</li>
+    <li>Kubernetes compliance uses Trivy Operator's configuration audit and RBAC reports. Those scanners must be on, with <span class="mono">trivyOperator.reportRecordFailedChecksOnly: "false"</span>.</li>
+  </ul>
+</section>
+{% endblock %}

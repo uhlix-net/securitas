@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.4-beta.1 (2027-01-01)
+
+### New
+
+- **Help > User Guide** (all roles): how to set up targets, how vulnerability and compliance scans run and when
+  (with this installation's current schedules), and how Kubernetes scanning with Trivy Operator works.
+
+### Changed
+
+- The About page no longer shows the cluster name.
+
 ## 0.6.3 (2026-12-31)
 
 A much smaller set of known vulnerabilities in the image. No changes to the application.

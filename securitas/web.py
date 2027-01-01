@@ -1212,7 +1212,7 @@ def create_app(cfg, db, jobs):
     # Top-level sections and their pages: (path, label, permission). Vulnerability scans and reports keep their
     # old addresses (/, /report, /scans) so bookmarks and PDF links still work.
     a.env.globals["SECTIONS"] = {
-        "help": [("/help", "About", "view"), ("/help/api", "API reference", "view")],
+        "help": [("/help", "About", "view"), ("/help/guide", "User Guide", "view"), ("/help/api", "API reference", "view")],
         "vulnerabilities": [("/vulnerabilities", "Summary", "view"), ("/report", "Report", "view"), ("/scans", "Scans", "view"),
                             ("/vulnerabilities/exceptions", "Exceptions", "view"),
                             ("/vulnerabilities/schedules", "Schedules", "schedule.edit"),
@@ -2187,6 +2187,15 @@ def create_app(cfg, db, jobs):
                                               "db_kind": db.engine.dialect.name, "nbench": nb,
                                               "platforms_on": [p for p in PLATFORMS if eff.platform_on(p)],
                                               "checkers": [p for p in PLATFORMS if p in jobs.compliance_scanners]})
+
+    @api.get("/help/guide")
+    def help_guide(request: Request, user=Depends(any_user)):
+        with db.Session() as s:
+            vsched = {r.platform: r for r in s.scalars(select(Schedule)).all()}
+            csched = {r.platform: r for r in s.scalars(select(ComplianceSchedule)).all()}
+            return a.page(request, "help_guide.html", {"user": user, "sess": request.state.sess, "title": "Help",
+                                                       "vsched": vsched, "csched": csched,
+                                                       "checkers": list(jobs.compliance_scanners)})
 
     @api.get("/help/api")
     def help_api(request: Request, user=Depends(any_user)):

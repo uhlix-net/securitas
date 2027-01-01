@@ -2180,6 +2180,14 @@ class ComplianceScans(unittest.TestCase):
         self.assertIn('<a href="/help">About</a>', ref)
         self.assertIn("/api/v1/targets", ref)
         self.assertEqual(self.c.get("/about", follow_redirects=False).headers["location"], "/help")
+        self.assertIn('<a href="/help/guide">User Guide</a>', about)
+        guide = no_icons(self.c.get("/help/guide").text)
+        self.assertIn('<a href="/help/guide" class="on">User Guide</a>', guide)
+        for heading in ("Setting up targets", "How scans run", "When scans run", "Kubernetes scans and Trivy"):
+            self.assertIn("<h2>%s</h2>" % heading, guide)
+        self.assertIn("does not make Trivy scan again", guide)
+        self.cfg.cluster_name = "test-cluster-name"
+        self.assertNotIn("test-cluster-name", self.c.get("/help").text)
         self.assertEqual(self.anon_help().status_code, 303)
 
     def anon_help(self):
